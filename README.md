@@ -42,7 +42,7 @@ lara2rust also inventories what it does not convert (jobs, mailables, policies, 
 lara2rust needs Rust 1.99 or later.
 
 ```shell
-cargo install --git https://github.com/<owner>/lara2rust
+cargo install --git https://github.com/bilelbho/lara2rust
 ```
 
 Or build from a clone:

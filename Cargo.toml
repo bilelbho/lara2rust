@@ -6,6 +6,7 @@ rust-version = "1.99"
 description = "Analyze a Laravel (PHP) application and port it to Laravel for Rust."
 license = "MIT"
 readme = "README.md"
+repository = "https://github.com/bilelbho/lara2rust"
 keywords = ["laravel", "php", "migration", "codegen", "cli"]
 categories = ["command-line-utilities", "development-tools"]
 exclude = ["/.github", "/tests/fixtures/**/vendor"]
