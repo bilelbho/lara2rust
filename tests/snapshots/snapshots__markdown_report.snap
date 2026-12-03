@@ -1,0 +1,160 @@
+---
+source: tests/snapshots.rs
+expression: markdown
+---
+# Porting report: acme/blog
+
+Laravel 11.9.2 · PHP ^8.2 · target: laravel-rust 0.1 · lara2rust [version]
+
+## Summary
+
+lara2rust converts an estimated **54%** of the 28 PHP files it found. The rest is listed below.
+
+| | |
+|---|---|
+| Generated Rust files | 29 |
+| Items to port by hand | 25 |
+| Features with no equivalent | 0 |
+| Files that failed to parse | 0 |
+
+> [!WARNING]
+> These packages have no Laravel for Rust equivalent: `spatie/laravel-permission`.
+
+## Components
+
+| Component | Files | Converted cleanly | Coverage | Notes |
+|---|---:|---:|---|---|
+| Migrations | 6 | 6 | automatic | Schema builder migrations; `down()` is dropped. |
+| Models | 4 | 3 | partial | Typed `#[model]` structs with relationships. |
+| Controllers | 6 | – | scaffolded | Typed handler signatures; bodies are quoted for porting. |
+| Form requests | 3 | 2 | partial | `#[laravel::input]` structs with `#[validate]` rules. |
+| Route files | 3 | 0 | partial | Route files; route names become handler links. |
+| Console routes | 1 | – | manual | Move closures to commands and the schedule to `src/console/mod.rs`. |
+| Jobs | 1 | – | manual | Rewrite as queued jobs (see the queues guide). |
+| Mailables | 1 | – | manual | Rewrite as mailable structs. |
+| Policies | 1 | – | manual | Rewrite as policies (see the authorization guide). |
+| Service providers | 1 | – | manual | Register services with `#[singleton]` or `#[bind]`; most providers are unnecessary. |
+| Config files | 1 | – | manual | Most settings move to `.env`; others to `src/config`. |
+
+## Composer packages
+
+| Package | Version | Laravel for Rust | Notes |
+|---|---|---|---|
+| `inertiajs/inertia-laravel` | 1.3.0 | built in | Inertia is built in (`laravel::inertia`) and on by default. |
+| `laravel/framework` | 11.9.2 | built in | The framework itself. |
+| `laravel/sanctum` | ^4.0 | partial | Session auth is built in. API tokens need a `RequestGuard`; there is no token issuing package yet. |
+| `spatie/laravel-permission` | ^6.7 | no equivalent | No roles package; model roles with policies and your own tables. |
+
+4 development packages are PHP tooling and not needed after the port.
+
+## Front end and tests
+
+- **2 Inertia pages** carry over: Laravel for Rust renders Inertia pages, so move them to `resources/js/pages/`.
+- **1 Blade view** to rewrite as MiniJinja templates (`resources/views/*.html`) or Inertia pages.
+- **1 PHP test file** to rewrite as Rust tests (`cargo test`).
+
+## Route names
+
+Laravel for Rust identifies routes by their handlers. Replace `route('name', ...)` with `route!(handler, ...)` and `to_route('name')` with `redirect!(handler, ...)`:
+
+| PHP route name | Rust handler |
+|---|---|
+| `login` | `/login (link by URI)` |
+| `register` | `/register (link by URI)` |
+| `dashboard` | `dashboard::handle` |
+| `profile.edit` | `profile::edit` |
+| `profile.update` | `profile::update` |
+| `comments.store` | `comment::store` |
+| `feed` | `closures::feed_xml` |
+
+## To port by hand
+
+Each item has a matching `TODO(lara2rust)` comment or `todo!()` in the generated code.
+
+### `app/Http/Controllers/Api/PostController.php`
+
+- **todo** line 11: port the body of `PostController@index` `handler-body`
+- **todo** line 16: port the body of `PostController@store` `handler-body`
+- **todo** line 21: port the body of `PostController@show` `handler-body`
+- **todo** line 26: port the body of `PostController@update` `handler-body`
+- **todo** line 33: port the body of `PostController@destroy` `handler-body`
+
+### `app/Http/Controllers/CommentController.php`
+
+- **todo** line 10: port the body of `CommentController@store` `handler-body`
+
+### `app/Http/Controllers/DashboardController.php`
+
+- **todo** line 10: port the body of `DashboardController@__invoke` `handler-body`
+
+### `app/Http/Controllers/PostController.php`
+
+- **todo** line 13: port the body of `PostController@index` `handler-body`
+- **todo** line 20: port the body of `PostController@create` `handler-body`
+- **todo** line 25: port the body of `PostController@store` `handler-body`
+- **todo** line 33: port the body of `PostController@show` `handler-body`
+- **todo** line 40: port the body of `PostController@update` `handler-body`
+- **todo** line 47: port the body of `PostController@destroy` `handler-body`
+
+### `app/Http/Controllers/ProfileController.php`
+
+- **todo** line 12: port the body of `ProfileController@edit` `handler-body`
+- **todo** line 17: port the body of `ProfileController@update` `handler-body`
+- **todo** line 17: the `$avatars` argument (`AvatarService`) was dropped: take services with `Inject<T>` `handler-dependency`
+
+### `app/Http/Requests/UpdatePostRequest.php`
+
+- **todo** line 15: the `authorize` logic was not translated; the input requires a logged-in user until you port it `validation-authorize`
+- **todo** line 25: `messages()` was not translated: add custom messages with `.message("...")` on each rule `request-hook`
+
+### `app/Models/Post.php`
+
+- **todo** line 13: `SoftDeletes` has no built-in equivalent: filter `deleted_at` in your queries and set it instead of deleting `model-soft-deletes`
+- **todo** line 35: `->latest()` on the `comments` relationship was dropped `model-relation-modifier`
+- **todo** line 45: port the `published` scope as a function returning `db::Condition` `model-scope`
+- **todo** line 50: port the `isPublished` method `model-method`
+
+### `routes/api.php`
+
+- **todo** line 7: port the route closure for `/api/user` in `handlers::closures::api_user` `routes-closure`
+
+### `routes/auth.php`
+
+- **todo** register this route file in `src/app.rs`: `routing.web(routes::auth::routes)` `routes-register-file`
+
+### `routes/web.php`
+
+- **todo** line 31: port the route closure for `/feed.xml` in `handlers::closures::feed_xml` `routes-closure`
+
+<details>
+<summary>19 notes about changes in behavior</summary>
+
+- `app/Http/Controllers/CommentController.php:10`: the inline validation became the `StoreCommentInput` input struct
+- `app/Models/Comment.php:7`: `$guarded` was dropped: fill structs (`#[laravel::input(fills = Comment)]`) decide which columns a request may write
+- `app/Models/Post.php:13`: `HasFactory`: rewrite factories as described in the factories guide
+- `app/Models/Post.php:13`: `$fillable` was dropped: fill structs (`#[laravel::input(fills = Post)]`) decide which columns a request may write
+- `app/Models/Tag.php:7`: `$fillable` was dropped: fill structs (`#[laravel::input(fills = Tag)]`) decide which columns a request may write
+- `app/Models/User.php:10`: `HasFactory`: rewrite factories as described in the factories guide
+- `app/Models/User.php:10`: `$fillable` was dropped: fill structs (`#[laravel::input(fills = User)]`) decide which columns a request may write
+- `app/Models/User.php:10`: `Notifiable`: send notifications with `laravel::notification`
+- `database/migrations/0001_01_01_000000_create_users_table.php:12`: the session tables moved to their own migration, `database/migrations/0001_01_01_000000_create_session_tables.rs`, which uses `laravel::session::table!();`
+- `database/migrations/0001_01_01_000000_create_users_table.php:43`: `down()` was dropped: Laravel for Rust migrations are forward-only; undo a change with a new migration
+- `database/migrations/0001_01_01_000001_create_cache_table.php:9`: the cache tables are created with `laravel::cache::tables!();`, which matches the framework's own schema
+- `database/migrations/0001_01_01_000001_create_cache_table.php:24`: `down()` was dropped: Laravel for Rust migrations are forward-only; undo a change with a new migration
+- `database/migrations/2024_05_01_100000_create_posts_table.php:28`: `down()` was dropped: Laravel for Rust migrations are forward-only; undo a change with a new migration
+- `database/migrations/2024_05_01_100100_create_comments_table.php:21`: `down()` was dropped: Laravel for Rust migrations are forward-only; undo a change with a new migration
+- `database/migrations/2024_05_01_100200_create_tags_table.php:24`: `down()` was dropped: Laravel for Rust migrations are forward-only; undo a change with a new migration
+- `database/migrations/2024_06_10_090000_add_published_at_to_posts_table.php:18`: raw SQL is sent as written; check that it suits every database you run
+- `database/migrations/2024_06_10_090000_add_published_at_to_posts_table.php:21`: `down()` was dropped: Laravel for Rust migrations are forward-only; undo a change with a new migration
+- `routes/api.php:7`: the `sanctum` guard became `Authenticate`; API tokens need a `RequestGuard`
+- `routes/web.php:37`: included route files are converted on their own; register each one in `src/app.rs`
+
+</details>
+
+## Next steps
+
+1. Create a Laravel for Rust application with `laravel new my-app --rust`.
+2. Generate the code into it with `lara2rust convert <php-app> --into my-app`.
+3. Run `cargo check`, and fix what the compiler reports.
+4. Search for `TODO(lara2rust)` and `todo!(` and port each item.
+5. Run `laravel migrate:fresh` against a development database and compare the schema with the PHP application's.

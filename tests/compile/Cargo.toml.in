@@ -1,0 +1,20 @@
+# A minimal Laravel for Rust application that the compile check converts the
+# fixture into. It mirrors the parts of a `laravel new` application that the
+# generated code relies on.
+
+[package]
+name = "lara2rust-compile-check"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "app"
+path = "src/lib.rs"
+
+[dependencies]
+laravel = { package = "laravel-rust", version = "=0.1.4", features = ["database-postgres"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[workspace]

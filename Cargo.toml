@@ -1,0 +1,61 @@
+[package]
+name = "lara2rust"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+description = "Analyze a Laravel (PHP) application and port it to Laravel for Rust."
+license = "MIT"
+readme = "README.md"
+keywords = ["laravel", "php", "migration", "codegen", "cli"]
+categories = ["command-line-utilities", "development-tools"]
+exclude = ["/.github", "/tests/fixtures/**/vendor"]
+
+[[bin]]
+name = "lara2rust"
+path = "src/main.rs"
+
+[dependencies]
+anstream = "1.0"
+anstyle = "1.0"
+anyhow = "1.0"
+clap = { version = "4.6", features = ["derive", "wrap_help"] }
+heck = "0.5"
+# mago's CST changes between minor releases; pin it and upgrade deliberately.
+mago-allocator = "=1.59.0"
+mago-database = "=1.59.0"
+mago-span = "=1.59.0"
+mago-syntax = "=1.59.0"
+pluralizer = "0.6"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+walkdir = "2.5"
+
+[dev-dependencies]
+assert_cmd = "2"
+insta = "1"
+predicates = "3"
+tempfile = "3"
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+module_name_repetitions = "allow"
+must_use_candidate = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+too_many_lines = "allow"
+# Mapping tables (PHP name to Rust name) read best with one arm per name.
+match_same_arms = "allow"
+format_push_string = "allow"
+assigning_clones = "allow"
+# CLI flags are naturally booleans.
+struct_excessive_bools = "allow"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

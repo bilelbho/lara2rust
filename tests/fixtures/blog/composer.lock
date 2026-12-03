@@ -1,0 +1,7 @@
+{
+    "packages": [
+        { "name": "laravel/framework", "version": "v11.9.2" },
+        { "name": "inertiajs/inertia-laravel", "version": "v1.3.0" }
+    ],
+    "packages-dev": []
+}

@@ -1,0 +1,16 @@
+name: Feature request
+description: Suggest a Laravel construct lara2rust should convert, or another improvement.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: construct
+    attributes:
+      label: What should lara2rust handle?
+      description: Include a PHP example, and the Laravel for Rust equivalent if you know it.
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why it matters
+      description: How common is this in the applications you port?

@@ -1,0 +1,33 @@
+name: Conversion bug
+description: lara2rust generated wrong or non-compiling Rust code.
+labels: [bug, conversion]
+body:
+  - type: textarea
+    id: php
+    attributes:
+      label: PHP input
+      description: The smallest PHP snippet that shows the problem, such as one migration, one rules array, or one route.
+      render: php
+    validations:
+      required: true
+  - type: textarea
+    id: generated
+    attributes:
+      label: Generated Rust
+      description: What lara2rust generated, and the compiler error if there is one.
+      render: rust
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected Rust
+      description: What it should have generated, if you know.
+      render: rust
+  - type: input
+    id: version
+    attributes:
+      label: lara2rust version
+      description: The output of `lara2rust --version`.
+    validations:
+      required: true

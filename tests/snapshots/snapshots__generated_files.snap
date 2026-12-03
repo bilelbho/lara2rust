@@ -1,0 +1,678 @@
+---
+source: tests/snapshots.rs
+expression: all
+---
+==> database/migrations/0001_01_01_000000_create_session_tables.rs <==
+//! Converted from `database/migrations/0001_01_01_000000_create_users_table.php` by lara2rust.
+
+laravel::session::table!();
+
+==> database/migrations/0001_01_01_000000_create_users_table.rs <==
+//! Converted from `database/migrations/0001_01_01_000000_create_users_table.php` by lara2rust.
+
+use laravel::db::AnyTransaction;
+
+pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+    tx.schema()
+        .create("users", |table| {
+            table.id();
+            table.string("name");
+            table.string("email").unique();
+            table.timestamp("email_verified_at").nullable();
+            table.string("password");
+            table.remember_token();
+            table.timestamps();
+        })
+        .await?;
+
+    tx.schema()
+        .create("password_reset_tokens", |table| {
+            table.string("email").primary();
+            table.string("token");
+            table.timestamp("created_at").nullable();
+        })
+        .await?;
+
+    Ok(())
+}
+
+==> database/migrations/0001_01_01_000001_create_cache_table.rs <==
+//! Converted from `database/migrations/0001_01_01_000001_create_cache_table.php` by lara2rust.
+
+laravel::cache::tables!();
+
+==> database/migrations/2024_05_01_100000_create_posts_table.rs <==
+//! Converted from `database/migrations/2024_05_01_100000_create_posts_table.php` by lara2rust.
+
+use laravel::db::AnyTransaction;
+
+pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+    tx.schema()
+        .create("posts", |table| {
+            table.id();
+            table.foreign_id("user_id").constrained().cascade_on_delete();
+            table.string("title");
+            table.string("slug").unique();
+            table.text("body");
+            table.enumeration("status", ["draft", "published"]).default("draft");
+            table.integer("views").unsigned().default(0);
+            table.boolean("is_featured").default(false);
+            table.json("meta").nullable();
+            table.timestamps();
+            table.soft_deletes();
+            table.index(["user_id", "status"]);
+        })
+        .await?;
+
+    Ok(())
+}
+
+==> database/migrations/2024_05_01_100100_create_comments_table.rs <==
+//! Converted from `database/migrations/2024_05_01_100100_create_comments_table.php` by lara2rust.
+
+use laravel::db::AnyTransaction;
+
+pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+    tx.schema()
+        .create("comments", |table| {
+            table.id();
+            table.foreign_id("post_id").constrained().cascade_on_delete();
+            table.foreign_id("user_id").nullable().constrained().null_on_delete();
+            table.text("body");
+            table.ip_address("ip_address").nullable();
+            table.timestamps();
+        })
+        .await?;
+
+    Ok(())
+}
+
+==> database/migrations/2024_05_01_100200_create_tags_table.rs <==
+//! Converted from `database/migrations/2024_05_01_100200_create_tags_table.php` by lara2rust.
+
+use laravel::db::AnyTransaction;
+
+pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+    tx.schema()
+        .create("tags", |table| {
+            table.id();
+            table.string("name").length(50).unique();
+            table.timestamps();
+        })
+        .await?;
+
+    tx.schema()
+        .create("post_tag", |table| {
+            table.foreign_id("post_id").constrained().cascade_on_delete();
+            table.foreign_id("tag_id").constrained().cascade_on_delete();
+            table.primary(["post_id", "tag_id"]);
+        })
+        .await?;
+
+    Ok(())
+}
+
+==> database/migrations/2024_06_10_090000_add_published_at_to_posts_table.rs <==
+//! Converted from `database/migrations/2024_06_10_090000_add_published_at_to_posts_table.php` by lara2rust.
+
+use laravel::db::AnyTransaction;
+
+pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+    tx.schema()
+        .alter("posts", |table| {
+            table.timestamp("published_at").nullable().after("status");
+            table.decimal("reading_time", 5, 1).nullable();
+            table.rename_column("is_featured", "featured");
+        })
+        .await?;
+
+    tx.query("UPDATE posts SET published_at = created_at WHERE status = 'published'").statement().await?;
+
+    Ok(())
+}
+
+==> src/http/handlers/api.rs <==
+pub mod posts;
+
+==> src/http/handlers/api/posts.rs <==
+//! Handlers converted from `app/Http/Controllers/Api/PostController.php` by lara2rust.
+//!
+//! Each handler quotes the PHP it came from and ends in `todo!()`. Port the
+//! logic, then delete the quote. Search for `todo!(` to find what is left.
+
+#![allow(unused_variables)]
+
+use laravel::prelude::*;
+
+use crate::http::requests::StorePost;
+use crate::models::Post;
+
+/// `GET /api/posts`
+///
+/// Converted from `PostController@index`.
+pub async fn index() -> laravel::Result<Response> {
+    // PHP:
+    //     return Post::published()->latest()->paginate();
+    todo!("port PostController@index")
+}
+
+/// `POST /api/posts`
+///
+/// Converted from `PostController@store`.
+pub async fn store(Valid(input): Valid<StorePost>) -> laravel::Result<Response> {
+    // PHP:
+    //     return Post::create($request->validated());
+    todo!("port PostController@store")
+}
+
+/// `GET /api/posts/{post}`
+///
+/// Converted from `PostController@show`.
+pub async fn show(post: Post) -> laravel::Result<Response> {
+    // PHP:
+    //     return $post;
+    todo!("port PostController@show")
+}
+
+/// `PUT /api/posts/{post}`
+///
+/// Converted from `PostController@update`.
+pub async fn update(post: Post, Valid(input): Valid<StorePost>) -> laravel::Result<Response> {
+    // PHP:
+    //     $post->update($request->validated());
+    //
+    //     return $post;
+    todo!("port PostController@update")
+}
+
+/// `DELETE /api/posts/{post}`
+///
+/// Converted from `PostController@destroy`.
+pub async fn destroy(post: Post) -> laravel::Result<Response> {
+    // PHP:
+    //     $post->delete();
+    //
+    //     return response()->noContent();
+    todo!("port PostController@destroy")
+}
+
+==> src/http/handlers/closures.rs <==
+//! Handlers for the route closures, converted by lara2rust.
+//!
+//! Each handler quotes the PHP it came from and ends in `todo!()`. Port the
+//! logic, then delete the quote. Search for `todo!(` to find what is left.
+
+#![allow(unused_variables)]
+
+use laravel::prelude::*;
+
+/// `GET /api/user`, from the closure in `routes/api.php` (line 7).
+pub async fn api_user(request: Request) -> laravel::Result<Response> {
+    // PHP:
+    //     function (Request $request) {
+    //         return $request->user();
+    //     }
+    todo!("port the closure for /api/user")
+}
+
+/// `GET /feed.xml`, from the closure in `routes/web.php` (line 31).
+pub async fn feed_xml() -> laravel::Result<Response> {
+    // PHP:
+    //     function () {
+    //         $posts = \App\Models\Post::published()->latest()->take(20)->get();
+    //
+    //         return response()->view('feed', compact('posts'))->header('Content-Type', 'application/xml');
+    //     }
+    todo!("port the closure for /feed.xml")
+}
+
+==> src/http/handlers/comment.rs <==
+//! Handlers converted from `app/Http/Controllers/CommentController.php` by lara2rust.
+//!
+//! Each handler quotes the PHP it came from and ends in `todo!()`. Port the
+//! logic, then delete the quote. Search for `todo!(` to find what is left.
+
+#![allow(unused_variables)]
+
+use laravel::prelude::*;
+use laravel::validation::ValidRequest;
+
+use crate::models::Post;
+
+#[laravel::input]
+#[validate(anyone)]
+pub struct StoreCommentInput {
+    #[validate(required, max_length(2000))]
+    pub body: String,
+}
+
+/// `POST /posts/{post}/comments`
+///
+/// Converted from `CommentController@store`.
+pub async fn store(post: Post, input: ValidRequest<StoreCommentInput>) -> laravel::Result<Response> {
+    // PHP:
+    //     $validated = $request->validate([
+    //         'body' => 'required|string|max:2000',
+    //     ]);
+    //
+    //     $post->comments()->create([
+    //         ...$validated,
+    //         'user_id' => $request->user()?->id,
+    //         'ip_address' => $request->ip(),
+    //     ]);
+    //
+    //     return back();
+    todo!("port CommentController@store")
+}
+
+==> src/http/handlers/dashboard.rs <==
+//! Handlers converted from `app/Http/Controllers/DashboardController.php` by lara2rust.
+//!
+//! Each handler quotes the PHP it came from and ends in `todo!()`. Port the
+//! logic, then delete the quote. Search for `todo!(` to find what is left.
+
+#![allow(unused_variables)]
+
+use laravel::prelude::*;
+
+/// `GET /dashboard`
+///
+/// Converted from `DashboardController@__invoke`.
+pub async fn handle(request: Request) -> laravel::Result<Response> {
+    // PHP:
+    //     return Inertia::render('Dashboard', [
+    //         'posts' => $request->user()->posts()->latest()->take(5)->get(),
+    //     ]);
+    todo!("port DashboardController@__invoke")
+}
+
+==> src/http/handlers/mod.rs <==
+pub mod api;
+pub mod comment;
+pub mod dashboard;
+pub mod posts;
+pub mod profile;
+pub mod closures;
+
+==> src/http/handlers/posts.rs <==
+//! Handlers converted from `app/Http/Controllers/PostController.php` by lara2rust.
+//!
+//! Each handler quotes the PHP it came from and ends in `todo!()`. Port the
+//! logic, then delete the quote. Search for `todo!(` to find what is left.
+
+#![allow(unused_variables)]
+
+use laravel::prelude::*;
+
+use crate::http::requests::{StorePost, UpdatePost};
+use crate::models::Post;
+
+/// `GET /posts`
+///
+/// Converted from `PostController@index`.
+pub async fn index(request: Request) -> laravel::Result<Response> {
+    // PHP:
+    //     $posts = Post::published()->with('author')->latest()->paginate(15);
+    //
+    //     return Inertia::render('Posts/Index', ['posts' => $posts]);
+    todo!("port PostController@index")
+}
+
+/// `GET /posts/create`
+///
+/// Converted from `PostController@create`.
+pub async fn create() -> laravel::Result<Response> {
+    // PHP:
+    //     return Inertia::render('Posts/Create');
+    todo!("port PostController@create")
+}
+
+/// `POST /posts`
+///
+/// Converted from `PostController@store`.
+pub async fn store(Valid(input): Valid<StorePost>) -> laravel::Result<Response> {
+    // PHP:
+    //     $post = $request->user()->posts()->create($request->safe()->except('tag_ids'));
+    //     $post->tags()->sync($request->input('tag_ids', []));
+    //
+    //     return to_route('posts.show', $post);
+    todo!("port PostController@store")
+}
+
+/// `GET /posts/{post}`
+///
+/// Converted from `PostController@show`.
+pub async fn show(post: Post) -> laravel::Result<Response> {
+    // PHP:
+    //     return Inertia::render('Posts/Show', [
+    //         'post' => $post->load('author', 'comments.user', 'tags'),
+    //     ]);
+    todo!("port PostController@show")
+}
+
+/// `PUT /posts/{post}`
+///
+/// Converted from `PostController@update`.
+pub async fn update(post: Post, Valid(input): Valid<UpdatePost>) -> laravel::Result<Response> {
+    // PHP:
+    //     $post->update($request->validated());
+    //
+    //     return back()->with('status', 'Post updated.');
+    todo!("port PostController@update")
+}
+
+/// `DELETE /posts/{post}`
+///
+/// Converted from `PostController@destroy`.
+pub async fn destroy(post: Post) -> laravel::Result<Response> {
+    // PHP:
+    //     $this->authorize('delete', $post);
+    //     $post->delete();
+    //
+    //     return to_route('posts.index');
+    todo!("port PostController@destroy")
+}
+
+==> src/http/handlers/profile.rs <==
+//! Handlers converted from `app/Http/Controllers/ProfileController.php` by lara2rust.
+//!
+//! Each handler quotes the PHP it came from and ends in `todo!()`. Port the
+//! logic, then delete the quote. Search for `todo!(` to find what is left.
+
+#![allow(unused_variables)]
+
+use laravel::prelude::*;
+
+use crate::http::requests::ProfileUpdate;
+
+/// `GET /profile`
+///
+/// Converted from `ProfileController@edit`.
+pub async fn edit(request: Request) -> laravel::Result<Response> {
+    // PHP:
+    //     return Inertia::render('Profile/Edit', ['user' => $request->user()]);
+    todo!("port ProfileController@edit")
+}
+
+/// `PATCH /profile`
+///
+/// Converted from `ProfileController@update`.
+pub async fn update(Valid(input): Valid<ProfileUpdate>) -> laravel::Result<Response> {
+    // PHP:
+    //     $request->user()->fill($request->validated())->save();
+    //
+    //     return to_route('profile.edit');
+    todo!("port ProfileController@update")
+}
+
+==> src/http/mod.rs <==
+pub mod requests;
+pub mod handlers;
+
+==> src/http/requests/mod.rs <==
+mod profile_update;
+pub use profile_update::ProfileUpdate;
+mod store_post;
+pub use store_post::StorePost;
+mod update_post;
+pub use update_post::UpdatePost;
+
+==> src/http/requests/profile_update.rs <==
+//! Converted from `app/Http/Requests/ProfileUpdateRequest.php` by lara2rust.
+
+#[laravel::input]
+#[validate(anyone)]
+pub struct ProfileUpdate {
+    #[validate(required, max_length(255))]
+    pub name: String,
+    #[validate(required, lowercase, email, max_length(255), unique("users", "email", ignore = user))]
+    pub email: String,
+}
+
+==> src/http/requests/store_post.rs <==
+//! Converted from `app/Http/Requests/StorePostRequest.php` by lara2rust.
+
+use laravel::time::Timestamp;
+
+use crate::models::Post;
+
+#[laravel::input(fills = Post)]
+#[validate(authenticated)]
+pub struct StorePost {
+    #[validate(required, max_length(255))]
+    pub title: String,
+    #[validate(required, alpha_dash, max_length(255), unique("posts", "slug"))]
+    pub slug: String,
+    #[validate(required, min_length(20))]
+    pub body: String,
+    #[validate(required, one_of("draft", "published"))]
+    pub status: String,
+    #[validate(date_format("%Y-%m-%d %H:%M:%S"))]
+    pub published_at: Option<Timestamp>,
+    #[fill(skip)]
+    #[validate(max_items(5), each(exists("tags", "id")), label = "tags")]
+    pub tag_ids: Option<Vec<i64>>,
+}
+
+==> src/http/requests/update_post.rs <==
+//! Converted from `app/Http/Requests/UpdatePostRequest.php` by lara2rust.
+
+use laravel::validation::Sometimes;
+
+use crate::models::Post;
+
+// TODO(lara2rust): `messages()` was not translated: add custom messages with `.message("...")` on each rule.
+//     public function messages(): array
+//     {
+//         return ['slug.unique' => 'That slug is taken.'];
+//     }
+
+// TODO(lara2rust): port this authorization. Until then, any logged-in user may submit the form.
+//     public function authorize(): bool
+//     {
+//         return $this->user()->can('update', $this->route('post'));
+//     }
+#[laravel::input(fills = Post)]
+#[validate(authenticated)]
+pub struct UpdatePost {
+    #[validate(required, max_length(255))]
+    pub title: Sometimes<String>,
+    #[validate(required, alpha_dash, unique("posts", "slug", ignore = route::<Post>("post")))]
+    pub slug: Sometimes<String>,
+    #[validate(required)]
+    pub body: Sometimes<String>,
+    pub featured: Sometimes<bool>,
+}
+
+==> src/models/comment.rs <==
+//! Converted from `app/Models/Comment.php` by lara2rust.
+
+use laravel::model::{BelongsTo, model};
+use laravel::time::Timestamp;
+use std::net::IpAddr;
+
+use crate::models::{Post, User};
+
+#[model]
+pub struct Comment {
+    pub id: i64,
+    pub post_id: i64,
+    pub user_id: Option<i64>,
+    pub body: String,
+    pub ip_address: Option<IpAddr>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+
+    #[belongs_to]
+    pub post: BelongsTo<Post>,
+    #[belongs_to]
+    pub user: BelongsTo<Option<User>>,
+}
+
+==> src/models/mod.rs <==
+mod comment;
+pub use comment::Comment;
+mod post;
+pub use post::Post;
+mod tag;
+pub use tag::Tag;
+mod user;
+pub use user::User;
+
+==> src/models/post.rs <==
+//! Converted from `app/Models/Post.php` by lara2rust.
+
+use laravel::model::{BelongsTo, BelongsToMany, HasMany, model};
+use laravel::numeric::Decimal;
+use laravel::time::Timestamp;
+
+use crate::models::{Comment, Tag, User};
+
+#[model(route_key = "slug")]
+pub struct Post {
+    pub id: i64,
+    pub user_id: i64,
+    pub title: String,
+    pub slug: String,
+    pub body: String,
+    #[default]
+    pub status: String,
+    #[default]
+    pub views: i64,
+    #[default]
+    pub featured: bool,
+    pub meta: Option<serde_json::Value>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+    pub deleted_at: Option<Timestamp>,
+    pub published_at: Option<Timestamp>,
+    pub reading_time: Option<Decimal>,
+
+    #[belongs_to(foreign_key = "user_id")]
+    pub author: BelongsTo<User>,
+    #[has_many]
+    pub comments: HasMany<Comment>,
+    #[belongs_to_many]
+    pub tags: BelongsToMany<Tag>,
+}
+
+// TODO(lara2rust): port the rest of `Post` by hand.
+//
+// Scope `published`: write `pub fn published() -> laravel::db::Condition` in an `impl Post` block.
+//     public function scopePublished(Builder $query): void
+//     {
+//         $query->where('status', 'published')->whereNotNull('published_at');
+//     }
+//
+// Method `isPublished`: port it in an `impl Post` block.
+//     public function isPublished(): bool
+//     {
+//         return $this->status === 'published';
+//     }
+
+==> src/models/tag.rs <==
+//! Converted from `app/Models/Tag.php` by lara2rust.
+
+use laravel::model::{BelongsToMany, model};
+use laravel::time::Timestamp;
+
+use crate::models::Post;
+
+#[model]
+pub struct Tag {
+    pub id: i64,
+    pub name: String,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+
+    #[belongs_to_many]
+    pub posts: BelongsToMany<Post>,
+}
+
+==> src/models/user.rs <==
+//! Converted from `app/Models/User.php` by lara2rust.
+
+use laravel::auth::RememberToken;
+use laravel::hash::PasswordHash;
+use laravel::model::{HasMany, model};
+use laravel::time::Timestamp;
+
+use crate::models::Post;
+
+#[model]
+pub struct User {
+    pub id: i64,
+    pub name: String,
+    pub email: String,
+    pub email_verified_at: Option<Timestamp>,
+    #[serde(skip)]
+    pub password: PasswordHash,
+    #[serde(skip)]
+    pub remember_token: Option<RememberToken>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+
+    #[has_many]
+    pub posts: HasMany<Post>,
+}
+
+==> src/routes/api.rs <==
+//! Converted from `routes/api.php` by lara2rust.
+
+use laravel::auth::Authenticate;
+use laravel::http::middleware::Throttle;
+use laravel::prelude::*;
+use laravel::routing::{Action, resource};
+
+use crate::http::handlers::closures;
+
+pub fn routes(route: &mut Router) {
+    route.get("/user", closures::api_user).middleware(Authenticate);
+    {
+        use crate::http::handlers::api::posts;
+        resource!(posts).except([Action::Create, Action::Edit]).middleware(Throttle::per_minute(60));
+    }
+}
+
+==> src/routes/auth.rs <==
+//! Converted from `routes/auth.php` by lara2rust.
+
+use laravel::auth::RedirectIfAuthenticated;
+use laravel::prelude::*;
+
+pub fn routes(route: &mut Router) {
+    route.middleware(RedirectIfAuthenticated).group(|route| {
+        route.inertia("/login", "Auth/Login");
+        route.inertia("/register", "Auth/Register");
+    });
+}
+
+==> src/routes/mod.rs <==
+pub mod api;
+pub mod auth;
+pub mod web;
+
+==> src/routes/web.rs <==
+//! Converted from `routes/web.php` by lara2rust.
+
+use laravel::auth::{Authenticate, RequireVerifiedEmail};
+use laravel::http::middleware::Throttle;
+use laravel::prelude::*;
+use laravel::routing::{Action, resource};
+
+use crate::http::handlers::{closures, comment, dashboard, posts, profile};
+
+pub fn routes(route: &mut Router) {
+    route.view("/", "welcome");
+    route.get("/dashboard", dashboard::handle).middleware(Authenticate).middleware(RequireVerifiedEmail);
+    route.middleware(Authenticate).group(|route| {
+        route.get("/profile", profile::edit);
+        route.patch("/profile", profile::update);
+        resource!(posts).except([Action::Index, Action::Show]);
+        route.post("/posts/{post}/comments", comment::store).middleware(Throttle::per_minute(10));
+    });
+    resource!(posts::{index, show});
+    route.inertia("/about", "About");
+    route.get("/feed.xml", closures::feed_xml);
+    // TODO(lara2rust): `require __DIR__.'/auth.php'` is converted separately; register it in `src/app.rs`.
+}
