@@ -509,6 +509,7 @@ class PostController extends Controller
             }],
             frontend: FrontendSummary::default(),
             test_files: 0,
+            diagnostics: Vec::new(),
         };
         let mut registry = Registry::default();
         registry.models.insert(

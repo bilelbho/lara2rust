@@ -13,7 +13,7 @@ use walkdir::WalkDir;
 pub use composer::{Composer, Dependency};
 pub use packages::{PackageSupport, Support, classify_package};
 
-use crate::diagnostics::display_path;
+use crate::diagnostics::{Diagnostic, Severity, display_path};
 use crate::php::{self, PhpFile, short_name};
 
 /// What a PHP file is, as far as porting is concerned.
@@ -105,6 +105,9 @@ pub struct Project {
     pub files: Vec<SourceFile>,
     pub frontend: FrontendSummary,
     pub test_files: usize,
+    /// Problems found while loading, such as a file that is not UTF-8. They
+    /// do not stop the analysis and are reported with the other diagnostics.
+    pub diagnostics: Vec<Diagnostic>,
 }
 
 impl Project {
@@ -115,7 +118,16 @@ impl Project {
         if !root.join("artisan").is_file() && !root.join("composer.json").is_file() {
             bail!("{} does not look like a Laravel project (no `artisan` or `composer.json` found)", root.display());
         }
-        let composer = Composer::load(&root)?;
+        let mut diagnostics = Vec::new();
+        let composer = Composer::load(&root).unwrap_or_else(|error| {
+            diagnostics.push(load_diagnostic(
+                Severity::Error,
+                "composer-json",
+                "composer.json",
+                format!("{error:#}; packages are not listed"),
+            ));
+            Composer::default()
+        });
 
         let mut files = Vec::new();
         let mut frontend = FrontendSummary::default();
@@ -151,7 +163,19 @@ impl Project {
             }
             let Some(location_kind) = kind_from_location(&relative) else { continue };
 
-            let source = fs::read_to_string(path).with_context(|| format!("cannot read {relative}"))?;
+            let bytes = fs::read(path).with_context(|| format!("cannot read {relative}"))?;
+            let source = match String::from_utf8(bytes) {
+                Ok(source) => source,
+                Err(error) => {
+                    diagnostics.push(load_diagnostic(
+                        Severity::Todo,
+                        "php-encoding",
+                        &relative,
+                        "the file is not UTF-8; invalid bytes were replaced with U+FFFD, so check the strings copied from it",
+                    ));
+                    String::from_utf8_lossy(error.as_bytes()).into_owned()
+                }
+            };
             let php = php::parse(&relative, &source);
             let kind = match location_kind {
                 FileKind::Other => kind_from_class(&php),
@@ -163,7 +187,7 @@ impl Project {
         }
 
         inherit_kinds(&mut files);
-        Ok(Self { root, composer, files, frontend, test_files })
+        Ok(Self { root, composer, files, frontend, test_files, diagnostics })
     }
 
     /// The files of one kind, in path order.
@@ -179,6 +203,10 @@ impl Project {
     pub fn class_file(&self, fqcn: &str) -> Option<&SourceFile> {
         self.files.iter().find(|file| file.php.classes.iter().any(|class| class.fqcn.as_deref() == Some(fqcn)))
     }
+}
+
+fn load_diagnostic(severity: Severity, code: &'static str, file: &str, message: impl Into<String>) -> Diagnostic {
+    Diagnostic { severity, code, file: file.to_owned(), line: None, message: message.into() }
 }
 
 /// On Windows, `canonicalize` returns `\\?\C:\...` paths, which read badly in

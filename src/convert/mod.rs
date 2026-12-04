@@ -95,6 +95,9 @@ pub fn convert(project: &Project, options: &Options) -> Conversion {
     let mut scratch = OutputTree::new();
     let mut converted = BTreeSet::new();
 
+    for diagnostic in &project.diagnostics {
+        sink.push(diagnostic.severity, diagnostic.code, &diagnostic.file, diagnostic.line, diagnostic.message.clone());
+    }
     for file in &project.files {
         for error in &file.php.errors {
             sink.push(

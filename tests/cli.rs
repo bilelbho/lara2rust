@@ -175,3 +175,22 @@ fn analyzes_deeply_nested_php() {
     let dir = project(&[("app/Models/Deep.php", source.as_bytes())]);
     lara2rust().arg("analyze").arg(dir.path()).assert().success().stdout(predicate::str::contains("acme/app"));
 }
+
+#[test]
+fn reports_files_that_are_not_utf8_and_keeps_going() {
+    // "café" in Latin-1.
+    let model = b"<?php\nnamespace App\\Models;\nuse Illuminate\\Database\\Eloquent\\Model;\nclass Cafe extends Model\n{\n    protected $table = 'caf\xe9s';\n}\n";
+    let dir = project(&[("app/Models/Cafe.php", model)]);
+    fs::write(dir.path().join("composer.json"), "{ not json").unwrap();
+    let output = lara2rust().args(["analyze", "--format", "json"]).arg(dir.path()).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let codes: Vec<_> = report["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|diagnostic| (diagnostic["code"].as_str().unwrap(), diagnostic["file"].as_str().unwrap()))
+        .collect();
+    assert!(codes.contains(&("php-encoding", "app/Models/Cafe.php")), "{codes:?}");
+    assert!(codes.contains(&("composer-json", "composer.json")), "{codes:?}");
+}
