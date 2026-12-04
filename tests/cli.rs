@@ -150,3 +150,28 @@ fn rejects_directories_that_are_not_laravel_projects() {
         .failure()
         .stderr(predicate::str::contains("does not look like a Laravel project"));
 }
+
+/// Writes a minimal Laravel project with the given files into a temporary directory.
+fn project(files: &[(&str, &[u8])]) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("composer.json"), r#"{"name": "acme/app", "require": {}}"#).unwrap();
+    for (path, contents) in files {
+        let path = dir.path().join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, contents).unwrap();
+    }
+    dir
+}
+
+#[test]
+fn analyzes_deeply_nested_php() {
+    let depth = 5_000;
+    let source = format!(
+        "<?php\nnamespace App\\Models;\nclass Deep extends \\Illuminate\\Database\\Eloquent\\Model\n{{\n    protected $nested = {}{};\n    protected $joined = 'a'{};\n}}\n",
+        "[".repeat(depth),
+        "]".repeat(depth),
+        " . 'a'".repeat(depth),
+    );
+    let dir = project(&[("app/Models/Deep.php", source.as_bytes())]);
+    lara2rust().arg("analyze").arg(dir.path()).assert().success().stdout(predicate::str::contains("acme/app"));
+}

@@ -84,20 +84,36 @@ enum Format {
 
 const REPORT_FILE: &str = "LARA2RUST_REPORT.md";
 
+/// The PHP parser and the converters recurse over the syntax tree, so deeply
+/// nested input (generated config or translation arrays) overflows the 1 MiB
+/// main-thread stack Windows gives a process. The work runs on a thread with
+/// a larger stack; the memory is only reserved, not committed.
+const STACK_SIZE: usize = 256 * 1024 * 1024;
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    let worker = std::thread::Builder::new().name("lara2rust".into()).stack_size(STACK_SIZE).spawn(move || run(cli));
+    match worker {
+        Ok(handle) => handle.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+        Err(error) => fail(&anyhow::Error::new(error).context("cannot start the worker thread")),
+    }
+}
+
+fn run(cli: Cli) -> ExitCode {
     let result = match cli.command {
         Command::Analyze(args) => analyze(&args),
         Command::Convert(args) => convert(&args),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            let red = AnsiColor::Red.on_default().bold();
-            eprintln!("{red}error:{red:#} {error:#}");
-            ExitCode::FAILURE
-        }
+        Err(error) => fail(&error),
     }
+}
+
+fn fail(error: &anyhow::Error) -> ExitCode {
+    let red = AnsiColor::Red.on_default().bold();
+    eprintln!("{red}error:{red:#} {error:#}");
+    ExitCode::FAILURE
 }
 
 fn analyze(args: &AnalyzeArgs) -> Result<()> {
