@@ -1,0 +1,6 @@
+# The toolchain CI and contributors use. Bump it on purpose: new clippy
+# releases add lints, and CI runs clippy with `-D warnings`.
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

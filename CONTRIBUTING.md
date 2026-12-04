@@ -12,7 +12,7 @@ Open an issue with:
 
 ## Development
 
-You need Rust 1.99 or later.
+`rust-toolchain.toml` pins the toolchain that CI uses, so `rustup` installs it on the first build. lara2rust itself builds with Rust 1.99 or later.
 
 ```shell
 cargo test                                          # unit, CLI, and snapshot tests

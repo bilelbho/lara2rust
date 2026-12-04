@@ -165,7 +165,7 @@ fn diagnostics(out: &mut String, report: &Report) {
         for (file, items) in by_file {
             let _ = writeln!(out, "### `{file}`\n");
             for item in items {
-                let location = item.line.map(|line| format!("line {line}: ")).unwrap_or_default();
+                let location = item.line.map_or_default(|line| format!("line {line}: "));
                 let _ = writeln!(out, "- **{}** {location}{} `{}`", item.severity, item.message, item.code);
             }
             out.push('\n');
@@ -178,7 +178,7 @@ fn diagnostics(out: &mut String, report: &Report) {
             super::count(notes.len(), "note", "notes")
         );
         for note in notes {
-            let location = note.line.map(|line| format!(":{line}")).unwrap_or_default();
+            let location = note.line.map_or_default(|line| format!(":{line}"));
             let _ = writeln!(out, "- `{}{location}`: {}", note.file, note.message);
         }
         let _ = writeln!(out, "\n</details>\n");

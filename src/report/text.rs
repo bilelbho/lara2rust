@@ -110,7 +110,7 @@ pub fn render(report: &Report, verbose: bool) -> String {
                 Severity::Todo => YELLOW,
                 Severity::Unsupported | Severity::Error => RED,
             };
-            let location = diagnostic.line.map(|line| format!(":{line}")).unwrap_or_default();
+            let location = diagnostic.line.map_or_default(|line| format!(":{line}"));
             let _ = writeln!(
                 out,
                 "{style}{:>11}{style:#} {}{location} {}",

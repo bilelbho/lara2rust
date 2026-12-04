@@ -196,11 +196,9 @@ impl Lowerer<'_> {
             name: Some(name),
             fqcn: Some(fqcn),
             extends: class.extends.as_ref().and_then(|extends| self.first_type(&extends.types)),
-            implements: class
-                .implements
-                .as_ref()
-                .map(|implements| implements.types.nodes.iter().map(|id| self.resolve(&identifier_text(id))).collect())
-                .unwrap_or_default(),
+            implements: class.implements.as_ref().map_or_default(|implements| {
+                implements.types.nodes.iter().map(|id| self.resolve(&identifier_text(id))).collect()
+            }),
             line: self.line_of(class),
             ..Class::default()
         };
@@ -377,7 +375,7 @@ impl Lowerer<'_> {
                         )
                     })
                     .collect(),
-                body.else_clause.as_ref().map(|clause| self.branch(clause.statement)).unwrap_or_default(),
+                body.else_clause.as_ref().map_or_default(|clause| self.branch(clause.statement)),
             ),
             IfBody::ColonDelimited(body) => (
                 self.statements(body.statements.nodes),
@@ -393,7 +391,7 @@ impl Lowerer<'_> {
                         )
                     })
                     .collect(),
-                body.else_clause.as_ref().map(|clause| self.statements(clause.statements.nodes)).unwrap_or_default(),
+                body.else_clause.as_ref().map_or_default(|clause| self.statements(clause.statements.nodes)),
             ),
         };
         while let Some((condition, then, line, source)) = clauses.pop() {
@@ -544,7 +542,7 @@ impl Lowerer<'_> {
             Expression::Instantiation(instantiation) => match instantiation.class {
                 Expression::Identifier(id) => Expr::New {
                     class: self.resolve(&identifier_text(id)),
-                    args: instantiation.argument_list.as_ref().map(|list| self.args(list)).unwrap_or_default(),
+                    args: instantiation.argument_list.as_ref().map_or_default(|list| self.args(list)),
                 },
                 Expression::AnonymousClass(class) => Expr::AnonymousClass(Box::new(self.anonymous_class(class))),
                 _ => raw(),

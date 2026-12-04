@@ -39,7 +39,7 @@ pub fn convert(
         let class = file.and_then(|file| file.php.classes.iter().find(|class| class.fqcn.as_deref() == Some(fqcn)));
         let origin = file.map_or_else(|| fqcn.clone(), |file| file.relative.clone());
         let mut diags = FileDiagnostics::new(origin.clone(), sink);
-        let entries = by_controller.get(fqcn.as_str()).map(Vec::as_slice).unwrap_or_default();
+        let entries = by_controller.get(fqcn.as_str()).map_or_default(Vec::as_slice);
         if class.is_none() && entries.is_empty() {
             continue;
         }
