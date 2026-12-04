@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::codegen::naming::ident;
+use crate::codegen::naming::{ident, snake};
 use crate::codegen::{RustWriter, TODO, string_literal};
 use crate::diagnostics::FileDiagnostics;
 use crate::php::{ArrayItem, ChainRoot, Expr, Method, short_name};
@@ -265,7 +265,7 @@ impl InputBuilder {
         if let Some(label) = label {
             field.rules.push(format!("label = {}", string_literal(label)));
         }
-        let rust_name = ident(key);
+        let rust_name = field_name(key);
         if rust_name.trim_start_matches("r#") != key {
             field.attributes.push(format!("#[serde(rename = {})]", string_literal(key)));
         }
@@ -980,9 +980,14 @@ pub fn write_struct(writer: &mut RustWriter, input: &InputStruct) {
             if !field.rules.is_empty() {
                 w.line(format!("#[validate({})]", field.rules.join(", ")));
             }
-            w.line(format!("pub {}: {},", ident(&field.key), field.ty));
+            w.line(format!("pub {}: {},", field_name(&field.key), field.ty));
         }
     });
+}
+
+/// The Rust field for an input key: `songId` and `song-id` both give `song_id`.
+fn field_name(key: &str) -> String {
+    ident(&snake(key))
 }
 
 #[cfg(test)]
@@ -1020,6 +1025,7 @@ mod tests {
                 'cover' => 'nullable|image|max:2048',
                 'code' => ['required', 'regex:/^[A-Z]{3}$/i'],
                 'first-name' => 'required',
+                'songId' => 'integer',
             ]",
         );
         assert_eq!(
@@ -1050,6 +1056,8 @@ pub struct StorePost {
     #[serde(rename = "first-name")]
     #[validate(required)]
     pub first_name: String,
+    #[serde(rename = "songId")]
+    pub song_id: Option<i64>,
 }
 "#
         );
