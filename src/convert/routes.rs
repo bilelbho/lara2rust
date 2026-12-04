@@ -170,10 +170,8 @@ pub fn convert(
         }
     }
     let lines = body.finish();
-    // A file whose statements all became TODO comments does not use `route` yet.
-    let has_code = lines.lines().any(|line| !line.trim().is_empty() && !line.trim_start().starts_with("//"));
     let signature =
-        if has_code { "pub fn routes(route: &mut Router) {" } else { "pub fn routes(_route: &mut Router) {" };
+        if has_code(&lines) { "pub fn routes(route: &mut Router) {" } else { "pub fn routes(_route: &mut Router) {" };
     writer.block(signature, "}", |w| {
         for line in lines.lines() {
             w.line(line);
@@ -377,11 +375,15 @@ impl RouteConverter<'_, '_> {
             self.statements(&closure.body, &inner, w);
             return;
         }
-        w.line(format!("{chain}.group(|route| {{"));
-        w.indent();
-        self.statements(&closure.body, &inner, w);
-        w.dedent();
-        w.line("});");
+        let mut body = RustWriter::new();
+        self.statements(&closure.body, &inner, &mut body);
+        let body = body.finish();
+        let param = if has_code(&body) { "route" } else { "_route" };
+        w.block(format!("{chain}.group(|{param}| {{"), "});", |w| {
+            for line in body.lines() {
+                w.line(line);
+            }
+        });
     }
 
     fn registration(
@@ -583,7 +585,7 @@ impl RouteConverter<'_, '_> {
             ([single], _) => format!("route.{}({}, {handler})", single.to_ascii_lowercase(), string_literal(&uri)),
             (many, _) => {
                 self.imports.insert("laravel::http::Method".to_owned());
-                let list: Vec<String> = many.iter().map(|method| format!("Method::{method}")).collect();
+                let list: Vec<String> = many.iter().map(|method| method_value(method)).collect();
                 format!("route.on(&[{}], {}, {handler})", list.join(", "), string_literal(&uri))
             }
         })
@@ -1058,10 +1060,33 @@ fn page_shortcut(closure: &Closure) -> Option<Page> {
     }
 }
 
+/// Whether generated route statements contain code, rather than only TODO
+/// comments. Without code, a `route` parameter is unused.
+fn has_code(lines: &str) -> bool {
+    lines.lines().any(|line| !line.trim().is_empty() && !line.trim_start().starts_with("//"))
+}
+
+/// An HTTP method as a Rust value: `Method::GET` for the methods `http`
+/// names, and `from_bytes` for extensions such as `PROPFIND`.
+fn method_value(method: &str) -> String {
+    const NAMED: &[&str] = &["GET", "POST", "PUT", "DELETE", "HEAD", "OPTIONS", "CONNECT", "PATCH", "TRACE"];
+    if NAMED.contains(&method) {
+        format!("Method::{method}")
+    } else {
+        format!("Method::from_bytes(b{}).expect(\"a valid method\")", string_literal(method))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::diagnostics::Diagnostics;
+
+    #[test]
+    fn writes_extension_methods_from_bytes() {
+        assert_eq!(method_value("GET"), "Method::GET");
+        assert_eq!(method_value("PROPFIND"), r#"Method::from_bytes(b"PROPFIND").expect("a valid method")"#);
+    }
     use crate::php;
     use crate::project::FileKind;
 

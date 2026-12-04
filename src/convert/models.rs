@@ -774,7 +774,9 @@ const MODEL_METHODS: &[&str] = &[
 /// The Rust field for a column: its name, unless that is a keyword or the name
 /// of a method `#[model]` generates (`create` becomes `create_column`).
 fn column_field_name(column: &str) -> String {
-    if MODEL_METHODS.contains(&column) { format!("{column}_column") } else { ident(column) }
+    // A `sharedInbox` column becomes a `shared_inbox` field with `#[column("sharedInbox")]`.
+    let name = snake(column);
+    if MODEL_METHODS.contains(&name.as_str()) { format!("{name}_column") } else { ident(&name) }
 }
 
 /// Types `#[model]` generates next to each model, such as `PostRow`.
@@ -931,6 +933,13 @@ mod tests {
             &mut FileDiagnostics::new("app/Models/X.php", &mut sink),
         );
         (output, sink)
+    }
+
+    #[test]
+    fn names_fields_after_columns() {
+        assert_eq!(column_field_name("sharedInbox"), "shared_inbox");
+        assert_eq!(column_field_name("type"), "r#type");
+        assert_eq!(column_field_name("create"), "create_column");
     }
 
     #[test]
