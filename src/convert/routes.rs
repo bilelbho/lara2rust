@@ -416,6 +416,10 @@ impl RouteConverter<'_, '_> {
                     return;
                 };
                 let methods: Vec<String> = methods.iter().map(|method| method.to_ascii_uppercase()).collect();
+                if !methods.iter().all(|method| is_http_token(method)) {
+                    self.untranslated(stmt, w, "this route, whose HTTP method is not a valid method name,");
+                    return;
+                }
                 self.handler_route(stmt, call, 1, &methods, &local_prefix, &scope)
             }
             "redirect" | "permanentRedirect" => {
@@ -582,7 +586,9 @@ impl RouteConverter<'_, '_> {
         let handler = self.handler(action, methods, &full_uri, scope, stmt)?;
         Some(match (methods, call.name) {
             (_, "any") => format!("route.any({}, {handler})", string_literal(&uri)),
-            ([single], _) => format!("route.{}({}, {handler})", single.to_ascii_lowercase(), string_literal(&uri)),
+            ([single], _) if HTTP_METHODS.contains(&single.to_ascii_lowercase().as_str()) => {
+                format!("route.{}({}, {handler})", single.to_ascii_lowercase(), string_literal(&uri))
+            }
             (many, _) => {
                 self.imports.insert("laravel::http::Method".to_owned());
                 let list: Vec<String> = many.iter().map(|method| method_value(method)).collect();
@@ -1066,8 +1072,15 @@ fn has_code(lines: &str) -> bool {
     lines.lines().any(|line| !line.trim().is_empty() && !line.trim_start().starts_with("//"))
 }
 
+/// Whether `method` is a valid HTTP method name (an RFC 9110 token), so that
+/// `Method::from_bytes` accepts it.
+fn is_http_token(method: &str) -> bool {
+    !method.is_empty() && method.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte))
+}
+
 /// An HTTP method as a Rust value: `Method::GET` for the methods `http`
-/// names, and `from_bytes` for extensions such as `PROPFIND`.
+/// names, and `from_bytes` for extensions such as `PROPFIND`. The method must
+/// pass [`is_http_token`].
 fn method_value(method: &str) -> String {
     const NAMED: &[&str] = &["GET", "POST", "PUT", "DELETE", "HEAD", "OPTIONS", "CONNECT", "PATCH", "TRACE"];
     if NAMED.contains(&method) {
@@ -1086,6 +1099,32 @@ mod tests {
     fn writes_extension_methods_from_bytes() {
         assert_eq!(method_value("GET"), "Method::GET");
         assert_eq!(method_value("PROPFIND"), r#"Method::from_bytes(b"PROPFIND").expect("a valid method")"#);
+        assert!(is_http_token("PROPFIND"));
+        assert!(!is_http_token("GET POST"));
+        assert!(!is_http_token(""));
+    }
+
+    #[test]
+    fn registers_extension_methods_with_on_and_rejects_invalid_ones() {
+        let (rust, _, diags) = run(
+            "dav",
+            r"<?php
+
+use App\Http\Controllers\DavController;
+use Illuminate\Support\Facades\Route;
+
+Route::match(['propfind'], '/dav', [DavController::class, 'show']);
+Route::match(['get post'], '/broken', [DavController::class, 'show']);
+",
+        );
+        assert!(
+            rust.contains(
+                r#"route.on(&[Method::from_bytes(b"PROPFIND").expect("a valid method")], "/dav", dav::show);"#
+            ),
+            "{rust}"
+        );
+        assert!(!rust.contains("\"/broken\", dav::show"), "{rust}");
+        assert!(diags.iter().any(|diagnostic| diagnostic.code == "routes-statement"));
     }
     use crate::php;
     use crate::project::FileKind;
