@@ -394,7 +394,7 @@ impl<'a, 'd> ModelWriter<'a, 'd> {
                 field = format!("{}_relation", field.trim_start_matches("r#"));
             }
             let line = Some(method.line);
-            if !matches!(kind, "hasMany" | "hasOne" | "belongsTo" | "belongsToMany") {
+            if !is_converted_relation(kind) {
                 self.diags.todo(
                     "model-relation",
                     line,
@@ -715,7 +715,7 @@ impl<'a, 'd> ModelWriter<'a, 'd> {
         let Some(expr) = method.single_return() else { return false };
         let (_, calls) = expr.flatten_chain();
         let Some(first) = calls.first() else { return false };
-        matches!(first.name, "hasMany" | "hasOne" | "belongsTo" | "belongsToMany")
+        is_converted_relation(first.name)
             && matches!(first.arg(0, "related"), Some(Expr::ClassName(class)) if self.registry.model(class).is_some())
     }
 
@@ -790,6 +790,12 @@ fn todo_relation(message: &str) -> Relation {
 
 fn relation_attribute(name: &str, args: &[String]) -> String {
     if args.is_empty() { format!("#[{name}]") } else { format!("#[{name}({})]", args.join(", ")) }
+}
+
+/// The relationship kinds converted to fields. The relation-cycle check reads
+/// this too, so it sees the same relationships the models declare.
+pub(super) fn is_converted_relation(name: &str) -> bool {
+    matches!(name, "hasMany" | "hasOne" | "belongsTo" | "belongsToMany")
 }
 
 fn is_relation(name: &str) -> bool {

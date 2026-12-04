@@ -14,6 +14,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::convert::models::is_converted_relation;
 use crate::convert::registry::Registry;
 use crate::php::{ChainRoot, Class, Expr};
 use crate::project::{FileKind, Project};
@@ -22,9 +23,6 @@ use crate::project::{FileKind, Project};
 /// type-check their models in seconds: a cycle of about 2,600 paths checks in
 /// 16 seconds, while one of 12 million never finishes.
 pub const PATH_BUDGET: u64 = 5_000;
-
-/// The relationship kinds the converter declares as fields.
-const CONVERTED: &[&str] = &["hasMany", "hasOne", "belongsTo", "belongsToMany"];
 
 /// A relationship method, as an edge from its model to the related model.
 #[derive(Debug, Clone)]
@@ -97,7 +95,7 @@ fn relation_targets(class: &Class) -> Vec<(String, String, String)> {
     for method in &class.methods {
         let Some(expr) = method.single_return() else { continue };
         let (ChainRoot::Expr(Expr::Var(this)), calls) = expr.flatten_chain() else { continue };
-        let Some(call) = calls.first().filter(|call| this == "this" && CONVERTED.contains(&call.name)) else {
+        let Some(call) = calls.first().filter(|call| this == "this" && is_converted_relation(call.name)) else {
             continue;
         };
         if let Some(Expr::ClassName(related)) = call.arg(0, "related") {
