@@ -24,3 +24,10 @@ Found by converting real-world open-source Laravel applications and compiling th
 - Keyword module names such as `box` are written to `box.rs`.
 - camelCase input fields become snake_case fields with `#[serde(rename)]`, and `'*'` rules are reported instead of producing an invalid field.
 - Unused imports are no longer emitted in models and empty handler modules.
+
+Found in a review of the project:
+
+- Deeply nested PHP no longer crashes lara2rust with a stack overflow.
+- A PHP file that is not UTF-8 is read with a `php-encoding` diagnostic instead of stopping the run, and a malformed `composer.json` is reported as a `composer-json` error.
+- A failed write names the file, and lists the files already written.
+- `Route::match` with an invalid method name becomes a TODO instead of code that panics at startup, and a single extension method such as `PROPFIND` is registered with `route.on`.

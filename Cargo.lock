@@ -501,6 +501,7 @@ dependencies = [
  "predicates",
  "serde",
  "serde_json",
+ "syn 3.0.10",
  "tempfile",
  "walkdir",
 ]

@@ -1,0 +1,662 @@
+---
+source: tests/snapshots.rs
+expression: all_files(&conversion)
+---
+==> database/migrations/2024_01_01_000000_create_accounts_table.rs <==
+//! Converted from `database/migrations/2024_01_01_000000_create_accounts_table.php` by lara2rust.
+
+use laravel::db::AnyTransaction;
+
+pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+    tx.schema()
+        .create("accounts", |table| {
+            table.id();
+            table.string("name");
+            table.timestamps();
+        })
+        .await?;
+
+    Ok(())
+}
+
+==> database/migrations/2024_01_01_000001_create_budgets_table.rs <==
+//! Converted from `database/migrations/2024_01_01_000001_create_budgets_table.php` by lara2rust.
+
+use laravel::db::AnyTransaction;
+
+pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+    tx.schema()
+        .create("budgets", |table| {
+            table.id();
+            table.string("name");
+            table.timestamps();
+        })
+        .await?;
+
+    Ok(())
+}
+
+==> database/migrations/2024_01_01_000002_create_categories_table.rs <==
+//! Converted from `database/migrations/2024_01_01_000002_create_categories_table.php` by lara2rust.
+
+use laravel::db::AnyTransaction;
+
+pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+    tx.schema()
+        .create("categories", |table| {
+            table.id();
+            table.string("name");
+            table.timestamps();
+        })
+        .await?;
+
+    Ok(())
+}
+
+==> database/migrations/2024_01_01_000003_create_currencies_table.rs <==
+//! Converted from `database/migrations/2024_01_01_000003_create_currencies_table.php` by lara2rust.
+
+use laravel::db::AnyTransaction;
+
+pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+    tx.schema()
+        .create("currencies", |table| {
+            table.id();
+            table.string("name");
+            table.timestamps();
+        })
+        .await?;
+
+    Ok(())
+}
+
+==> database/migrations/2024_01_01_000004_create_invoices_table.rs <==
+//! Converted from `database/migrations/2024_01_01_000004_create_invoices_table.php` by lara2rust.
+
+use laravel::db::AnyTransaction;
+
+pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+    tx.schema()
+        .create("invoices", |table| {
+            table.id();
+            table.string("name");
+            table.timestamps();
+        })
+        .await?;
+
+    Ok(())
+}
+
+==> database/migrations/2024_01_01_000005_create_payees_table.rs <==
+//! Converted from `database/migrations/2024_01_01_000005_create_payees_table.php` by lara2rust.
+
+use laravel::db::AnyTransaction;
+
+pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+    tx.schema()
+        .create("payees", |table| {
+            table.id();
+            table.string("name");
+            table.timestamps();
+        })
+        .await?;
+
+    Ok(())
+}
+
+==> database/migrations/2024_01_01_000006_create_projects_table.rs <==
+//! Converted from `database/migrations/2024_01_01_000006_create_projects_table.php` by lara2rust.
+
+use laravel::db::AnyTransaction;
+
+pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+    tx.schema()
+        .create("projects", |table| {
+            table.id();
+            table.string("name");
+            table.timestamps();
+        })
+        .await?;
+
+    Ok(())
+}
+
+==> database/migrations/2024_01_01_000007_create_tags_table.rs <==
+//! Converted from `database/migrations/2024_01_01_000007_create_tags_table.php` by lara2rust.
+
+use laravel::db::AnyTransaction;
+
+pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+    tx.schema()
+        .create("tags", |table| {
+            table.id();
+            table.string("name");
+            table.timestamps();
+        })
+        .await?;
+
+    Ok(())
+}
+
+==> database/migrations/2024_01_02_000000_link_the_tables.rs <==
+//! Converted from `database/migrations/2024_01_02_000000_link_the_tables.php` by lara2rust.
+
+use laravel::db::AnyTransaction;
+
+pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+    tx.schema()
+        .alter("accounts", |table| {
+            table.foreign_id("budget_id").nullable().constrained();
+            table.foreign_id("category_id").nullable().constrained();
+            table.foreign_id("currency_id").nullable().constrained();
+            table.foreign_id("invoice_id").nullable().constrained();
+            table.foreign_id("payee_id").nullable().constrained();
+            table.foreign_id("project_id").nullable().constrained();
+            table.foreign_id("tag_id").nullable().constrained();
+        })
+        .await?;
+
+    tx.schema()
+        .alter("budgets", |table| {
+            table.foreign_id("account_id").nullable().constrained();
+            table.foreign_id("category_id").nullable().constrained();
+            table.foreign_id("currency_id").nullable().constrained();
+            table.foreign_id("invoice_id").nullable().constrained();
+            table.foreign_id("payee_id").nullable().constrained();
+            table.foreign_id("project_id").nullable().constrained();
+            table.foreign_id("tag_id").nullable().constrained();
+        })
+        .await?;
+
+    tx.schema()
+        .alter("categories", |table| {
+            table.foreign_id("account_id").nullable().constrained();
+            table.foreign_id("budget_id").nullable().constrained();
+            table.foreign_id("currency_id").nullable().constrained();
+            table.foreign_id("invoice_id").nullable().constrained();
+            table.foreign_id("payee_id").nullable().constrained();
+            table.foreign_id("project_id").nullable().constrained();
+            table.foreign_id("tag_id").nullable().constrained();
+        })
+        .await?;
+
+    tx.schema()
+        .alter("currencies", |table| {
+            table.foreign_id("account_id").nullable().constrained();
+            table.foreign_id("budget_id").nullable().constrained();
+            table.foreign_id("category_id").nullable().constrained();
+            table.foreign_id("invoice_id").nullable().constrained();
+            table.foreign_id("payee_id").nullable().constrained();
+            table.foreign_id("project_id").nullable().constrained();
+            table.foreign_id("tag_id").nullable().constrained();
+        })
+        .await?;
+
+    tx.schema()
+        .alter("invoices", |table| {
+            table.foreign_id("account_id").nullable().constrained();
+            table.foreign_id("budget_id").nullable().constrained();
+            table.foreign_id("category_id").nullable().constrained();
+            table.foreign_id("currency_id").nullable().constrained();
+            table.foreign_id("payee_id").nullable().constrained();
+            table.foreign_id("project_id").nullable().constrained();
+            table.foreign_id("tag_id").nullable().constrained();
+        })
+        .await?;
+
+    tx.schema()
+        .alter("payees", |table| {
+            table.foreign_id("account_id").nullable().constrained();
+            table.foreign_id("budget_id").nullable().constrained();
+            table.foreign_id("category_id").nullable().constrained();
+            table.foreign_id("currency_id").nullable().constrained();
+            table.foreign_id("invoice_id").nullable().constrained();
+            table.foreign_id("project_id").nullable().constrained();
+            table.foreign_id("tag_id").nullable().constrained();
+        })
+        .await?;
+
+    tx.schema()
+        .alter("projects", |table| {
+            table.foreign_id("account_id").nullable().constrained();
+            table.foreign_id("budget_id").nullable().constrained();
+            table.foreign_id("category_id").nullable().constrained();
+            table.foreign_id("currency_id").nullable().constrained();
+            table.foreign_id("invoice_id").nullable().constrained();
+            table.foreign_id("payee_id").nullable().constrained();
+            table.foreign_id("tag_id").nullable().constrained();
+        })
+        .await?;
+
+    tx.schema()
+        .alter("tags", |table| {
+            table.foreign_id("account_id").nullable().constrained();
+            table.foreign_id("budget_id").nullable().constrained();
+            table.foreign_id("category_id").nullable().constrained();
+            table.foreign_id("currency_id").nullable().constrained();
+            table.foreign_id("invoice_id").nullable().constrained();
+            table.foreign_id("payee_id").nullable().constrained();
+            table.foreign_id("project_id").nullable().constrained();
+            table.string("displayName");
+        })
+        .await?;
+
+    Ok(())
+}
+
+==> src/http/handlers/dav.rs <==
+//! Handlers converted from `app/Http/Controllers/DavController.php` by lara2rust.
+//!
+//! Each handler quotes the PHP it came from and ends in `todo!()`. Port the
+//! logic, then delete the quote. Search for `todo!(` to find what is left.
+
+use laravel::prelude::*;
+
+/// `PROPFIND /dav`
+/// `PROPFIND|GET /dav/{path}`
+///
+/// Converted from `DavController@show`.
+pub async fn show() -> laravel::Result<Response> {
+    // PHP:
+    //     return response('', 207);
+    todo!("port DavController@show")
+}
+
+==> src/http/handlers/mod.rs <==
+pub mod dav;
+pub mod tag;
+pub mod r#type;
+
+==> src/http/handlers/tag.rs <==
+//! Handlers converted from `app/Http/Controllers/TagController.php` by lara2rust.
+//!
+//! Each handler quotes the PHP it came from and ends in `todo!()`. Port the
+//! logic, then delete the quote. Search for `todo!(` to find what is left.
+
+#![allow(unused_variables)]
+
+use laravel::prelude::*;
+
+use crate::http::requests::StoreTag;
+
+/// `POST /tags`
+///
+/// Converted from `TagController@store`.
+pub async fn store(Valid(input): Valid<StoreTag>) -> laravel::Result<Response> {
+    // PHP:
+    //     return Tag::create($request->validated());
+    todo!("port TagController@store")
+}
+
+==> src/http/handlers/type.rs <==
+//! Handlers converted from `app/Http/Controllers/TypeController.php` by lara2rust.
+//!
+//! Each handler quotes the PHP it came from and ends in `todo!()`. Port the
+//! logic, then delete the quote. Search for `todo!(` to find what is left.
+
+use laravel::prelude::*;
+
+/// `GET /types`
+///
+/// Converted from `TypeController@index`.
+pub async fn index() -> laravel::Result<Response> {
+    // PHP:
+    //     return ['types' => []];
+    todo!("port TypeController@index")
+}
+
+==> src/http/mod.rs <==
+pub mod requests;
+pub mod handlers;
+
+==> src/http/requests/mod.rs <==
+mod store_tag;
+pub use store_tag::StoreTag;
+
+==> src/http/requests/store_tag.rs <==
+//! Converted from `app/Http/Requests/StoreTagRequest.php` by lara2rust.
+
+use crate::models::Tag;
+
+#[laravel::input(fills = Tag)]
+#[validate(anyone)]
+pub struct StoreTag {
+    #[validate(required, max_length(255))]
+    pub name: String,
+    #[serde(rename = "displayName")]
+    #[validate(required)]
+    pub display_name: String,
+    #[fill(skip)]
+    #[validate(each(max_length(50)))]
+    pub aliases: Option<Vec<String>>,
+}
+
+==> src/models/account.rs <==
+//! Converted from `app/Models/Account.php` by lara2rust.
+
+use laravel::model::{HasMany, model};
+use laravel::time::Timestamp;
+
+use crate::models::{Category, Currency, Invoice, Payee};
+
+#[model]
+pub struct Account {
+    pub id: i64,
+    pub name: String,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+    pub budget_id: Option<i64>,
+    pub category_id: Option<i64>,
+    pub currency_id: Option<i64>,
+    pub invoice_id: Option<i64>,
+    pub payee_id: Option<i64>,
+    pub project_id: Option<i64>,
+    pub tag_id: Option<i64>,
+
+    // TODO(lara2rust): `budgets` is left out because 8 models relate to each other in a cycle, which rustc cannot type-check in reasonable time. Query `Budget` directly, or declare `#[has_many] pub budgets: HasMany<Budget>,` once fewer models are in the cycle.
+    #[has_many]
+    pub categories: HasMany<Category>,
+    #[has_many]
+    pub currencies: HasMany<Currency>,
+    #[has_many]
+    pub invoices: HasMany<Invoice>,
+    #[has_many]
+    pub payees: HasMany<Payee>,
+    // TODO(lara2rust): `projects` is left out because 7 models relate to each other in a cycle, which rustc cannot type-check in reasonable time. Query `Project` directly, or declare `#[has_many] pub projects: HasMany<Project>,` once fewer models are in the cycle.
+    // TODO(lara2rust): `tags` is left out because 8 models relate to each other in a cycle, which rustc cannot type-check in reasonable time. Query `Tag` directly, or declare `#[has_many] pub tags: HasMany<Tag>,` once fewer models are in the cycle.
+}
+
+==> src/models/budget.rs <==
+//! Converted from `app/Models/Budget.php` by lara2rust.
+
+use laravel::model::{HasMany, model};
+use laravel::time::Timestamp;
+
+use crate::models::{Account, Currency, Invoice, Payee};
+
+#[model]
+pub struct Budget {
+    pub id: i64,
+    pub name: String,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+    pub account_id: Option<i64>,
+    pub category_id: Option<i64>,
+    pub currency_id: Option<i64>,
+    pub invoice_id: Option<i64>,
+    pub payee_id: Option<i64>,
+    pub project_id: Option<i64>,
+    pub tag_id: Option<i64>,
+
+    #[has_many]
+    pub accounts: HasMany<Account>,
+    // TODO(lara2rust): `categories` is left out because 8 models relate to each other in a cycle, which rustc cannot type-check in reasonable time. Query `Category` directly, or declare `#[has_many] pub categories: HasMany<Category>,` once fewer models are in the cycle.
+    #[has_many]
+    pub currencies: HasMany<Currency>,
+    #[has_many]
+    pub invoices: HasMany<Invoice>,
+    #[has_many]
+    pub payees: HasMany<Payee>,
+    // TODO(lara2rust): `projects` is left out because 7 models relate to each other in a cycle, which rustc cannot type-check in reasonable time. Query `Project` directly, or declare `#[has_many] pub projects: HasMany<Project>,` once fewer models are in the cycle.
+    // TODO(lara2rust): `tags` is left out because 8 models relate to each other in a cycle, which rustc cannot type-check in reasonable time. Query `Tag` directly, or declare `#[has_many] pub tags: HasMany<Tag>,` once fewer models are in the cycle.
+}
+
+==> src/models/category.rs <==
+//! Converted from `app/Models/Category.php` by lara2rust.
+
+use laravel::model::{HasMany, model};
+use laravel::time::Timestamp;
+
+use crate::models::{Account, Budget, Invoice, Payee, Project};
+
+#[model]
+pub struct Category {
+    pub id: i64,
+    pub name: String,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+    pub account_id: Option<i64>,
+    pub budget_id: Option<i64>,
+    pub currency_id: Option<i64>,
+    pub invoice_id: Option<i64>,
+    pub payee_id: Option<i64>,
+    pub project_id: Option<i64>,
+    pub tag_id: Option<i64>,
+
+    #[has_many]
+    pub accounts: HasMany<Account>,
+    #[has_many]
+    pub budgets: HasMany<Budget>,
+    // TODO(lara2rust): `currencies` is left out because 8 models relate to each other in a cycle, which rustc cannot type-check in reasonable time. Query `Currency` directly, or declare `#[has_many] pub currencies: HasMany<Currency>,` once fewer models are in the cycle.
+    #[has_many]
+    pub invoices: HasMany<Invoice>,
+    #[has_many]
+    pub payees: HasMany<Payee>,
+    #[has_many]
+    pub projects: HasMany<Project>,
+    // TODO(lara2rust): `tags` is left out because 8 models relate to each other in a cycle, which rustc cannot type-check in reasonable time. Query `Tag` directly, or declare `#[has_many] pub tags: HasMany<Tag>,` once fewer models are in the cycle.
+}
+
+==> src/models/currency.rs <==
+//! Converted from `app/Models/Currency.php` by lara2rust.
+
+use laravel::model::{HasMany, model};
+use laravel::time::Timestamp;
+
+use crate::models::{Account, Budget, Category, Payee, Project};
+
+#[model]
+pub struct Currency {
+    pub id: i64,
+    pub name: String,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+    pub account_id: Option<i64>,
+    pub budget_id: Option<i64>,
+    pub category_id: Option<i64>,
+    pub invoice_id: Option<i64>,
+    pub payee_id: Option<i64>,
+    pub project_id: Option<i64>,
+    pub tag_id: Option<i64>,
+
+    #[has_many]
+    pub accounts: HasMany<Account>,
+    #[has_many]
+    pub budgets: HasMany<Budget>,
+    #[has_many]
+    pub categories: HasMany<Category>,
+    // TODO(lara2rust): `invoices` is left out because 8 models relate to each other in a cycle, which rustc cannot type-check in reasonable time. Query `Invoice` directly, or declare `#[has_many] pub invoices: HasMany<Invoice>,` once fewer models are in the cycle.
+    #[has_many]
+    pub payees: HasMany<Payee>,
+    #[has_many]
+    pub projects: HasMany<Project>,
+    // TODO(lara2rust): `tags` is left out because 8 models relate to each other in a cycle, which rustc cannot type-check in reasonable time. Query `Tag` directly, or declare `#[has_many] pub tags: HasMany<Tag>,` once fewer models are in the cycle.
+}
+
+==> src/models/invoice.rs <==
+//! Converted from `app/Models/Invoice.php` by lara2rust.
+
+use laravel::model::{HasMany, model};
+use laravel::time::Timestamp;
+
+use crate::models::{Account, Budget, Category, Currency, Project};
+
+#[model]
+pub struct Invoice {
+    pub id: i64,
+    pub name: String,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+    pub account_id: Option<i64>,
+    pub budget_id: Option<i64>,
+    pub category_id: Option<i64>,
+    pub currency_id: Option<i64>,
+    pub payee_id: Option<i64>,
+    pub project_id: Option<i64>,
+    pub tag_id: Option<i64>,
+
+    #[has_many]
+    pub accounts: HasMany<Account>,
+    #[has_many]
+    pub budgets: HasMany<Budget>,
+    #[has_many]
+    pub categories: HasMany<Category>,
+    #[has_many]
+    pub currencies: HasMany<Currency>,
+    // TODO(lara2rust): `payees` is left out because 8 models relate to each other in a cycle, which rustc cannot type-check in reasonable time. Query `Payee` directly, or declare `#[has_many] pub payees: HasMany<Payee>,` once fewer models are in the cycle.
+    #[has_many]
+    pub projects: HasMany<Project>,
+    // TODO(lara2rust): `tags` is left out because 8 models relate to each other in a cycle, which rustc cannot type-check in reasonable time. Query `Tag` directly, or declare `#[has_many] pub tags: HasMany<Tag>,` once fewer models are in the cycle.
+}
+
+==> src/models/mod.rs <==
+mod account;
+pub use account::Account;
+mod budget;
+pub use budget::Budget;
+mod category;
+pub use category::Category;
+mod currency;
+pub use currency::Currency;
+mod invoice;
+pub use invoice::Invoice;
+mod payee;
+pub use payee::Payee;
+mod project;
+pub use project::Project;
+mod tag;
+pub use tag::Tag;
+
+==> src/models/payee.rs <==
+//! Converted from `app/Models/Payee.php` by lara2rust.
+
+use laravel::model::{HasMany, model};
+use laravel::time::Timestamp;
+
+use crate::models::{Account, Budget, Category, Currency, Invoice};
+
+#[model]
+pub struct Payee {
+    pub id: i64,
+    pub name: String,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+    pub account_id: Option<i64>,
+    pub budget_id: Option<i64>,
+    pub category_id: Option<i64>,
+    pub currency_id: Option<i64>,
+    pub invoice_id: Option<i64>,
+    pub project_id: Option<i64>,
+    pub tag_id: Option<i64>,
+
+    #[has_many]
+    pub accounts: HasMany<Account>,
+    #[has_many]
+    pub budgets: HasMany<Budget>,
+    #[has_many]
+    pub categories: HasMany<Category>,
+    #[has_many]
+    pub currencies: HasMany<Currency>,
+    #[has_many]
+    pub invoices: HasMany<Invoice>,
+    // TODO(lara2rust): `projects` is left out because 8 models relate to each other in a cycle, which rustc cannot type-check in reasonable time. Query `Project` directly, or declare `#[has_many] pub projects: HasMany<Project>,` once fewer models are in the cycle.
+    // TODO(lara2rust): `tags` is left out because 8 models relate to each other in a cycle, which rustc cannot type-check in reasonable time. Query `Tag` directly, or declare `#[has_many] pub tags: HasMany<Tag>,` once fewer models are in the cycle.
+}
+
+==> src/models/project.rs <==
+//! Converted from `app/Models/Project.php` by lara2rust.
+
+use laravel::model::{HasMany, model};
+use laravel::time::Timestamp;
+
+use crate::models::{Account, Budget, Category, Currency, Invoice, Payee};
+
+#[model]
+pub struct Project {
+    pub id: i64,
+    pub name: String,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+    pub account_id: Option<i64>,
+    pub budget_id: Option<i64>,
+    pub category_id: Option<i64>,
+    pub currency_id: Option<i64>,
+    pub invoice_id: Option<i64>,
+    pub payee_id: Option<i64>,
+    pub tag_id: Option<i64>,
+
+    #[has_many]
+    pub accounts: HasMany<Account>,
+    #[has_many]
+    pub budgets: HasMany<Budget>,
+    #[has_many]
+    pub categories: HasMany<Category>,
+    #[has_many]
+    pub currencies: HasMany<Currency>,
+    #[has_many]
+    pub invoices: HasMany<Invoice>,
+    #[has_many]
+    pub payees: HasMany<Payee>,
+    // TODO(lara2rust): `tags` is left out because 8 models relate to each other in a cycle, which rustc cannot type-check in reasonable time. Query `Tag` directly, or declare `#[has_many] pub tags: HasMany<Tag>,` once fewer models are in the cycle.
+}
+
+==> src/models/tag.rs <==
+//! Converted from `app/Models/Tag.php` by lara2rust.
+
+use laravel::model::{HasMany, model};
+use laravel::time::Timestamp;
+
+use crate::models::{Account, Budget, Category, Currency, Invoice, Payee, Project};
+
+#[model]
+pub struct Tag {
+    pub id: i64,
+    pub name: String,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+    pub account_id: Option<i64>,
+    pub budget_id: Option<i64>,
+    pub category_id: Option<i64>,
+    pub currency_id: Option<i64>,
+    pub invoice_id: Option<i64>,
+    pub payee_id: Option<i64>,
+    pub project_id: Option<i64>,
+    #[column("displayName")]
+    pub display_name: String,
+
+    #[has_many]
+    pub accounts: HasMany<Account>,
+    #[has_many]
+    pub budgets: HasMany<Budget>,
+    #[has_many]
+    pub categories: HasMany<Category>,
+    #[has_many]
+    pub currencies: HasMany<Currency>,
+    #[has_many]
+    pub invoices: HasMany<Invoice>,
+    #[has_many]
+    pub payees: HasMany<Payee>,
+    #[has_many]
+    pub projects: HasMany<Project>,
+}
+
+==> src/routes/mod.rs <==
+pub mod web;
+
+==> src/routes/web.rs <==
+//! Converted from `routes/web.php` by lara2rust.
+
+use laravel::http::Method;
+use laravel::prelude::*;
+
+use crate::http::handlers::{dav, r#type, tag};
+
+pub fn routes(route: &mut Router) {
+    route.get("/types", r#type::index);
+    route.post("/tags", tag::store);
+    route.on(&[Method::from_bytes(b"PROPFIND").expect("a valid method")], "/dav", dav::show);
+    route.on(&[Method::from_bytes(b"PROPFIND").expect("a valid method"), Method::GET], "/dav/{path}", dav::show);
+    route.prefix("/legacy").group(|_route| {
+
+    });
+}

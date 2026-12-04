@@ -24,7 +24,7 @@ Estimated automatic coverage: 54%  ██████████░░░░░
   ...
 ```
 
-The generated code is checked in CI: the [fixture application](tests/fixtures/blog) is converted and compiled against the real `laravel-rust` crate on every change.
+The generated code is checked in CI: the [fixture applications](tests/fixtures) are converted and compiled against the real `laravel-rust` crate on every change, and the build must be free of warnings.
 
 > [!NOTE]
 > lara2rust is not affiliated with Laravel. Laravel for Rust is in beta, and lara2rust targets `laravel-rust` 0.1.

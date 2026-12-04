@@ -1,0 +1,14 @@
+//! The application shell for the compile check of the `blog` fixture.
+//! lara2rust generates every module declared here.
+
+pub mod http;
+pub mod models;
+pub mod routes;
+
+pub fn configure() -> laravel::foundation::ApplicationBuilder {
+    laravel::Application::configure()
+        .with_migrations(laravel::db::migrations!("database/migrations"))
+        .with_routing(|routing, _| {
+            routing.web(routes::web::routes).web(routes::auth::routes).api(routes::api::routes);
+        })
+}

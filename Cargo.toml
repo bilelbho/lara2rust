@@ -35,6 +35,7 @@ walkdir = "2.5"
 assert_cmd = "2"
 insta = "1"
 predicates = "3"
+syn = { version = "3", features = ["full"] }
 tempfile = "3"
 
 [lints.rust]

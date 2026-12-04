@@ -25,14 +25,14 @@ The compile check builds `laravel-rust` and its dependencies the first time, whi
 
 ### Snapshots
 
-`tests/snapshots.rs` records everything lara2rust generates from the fixture in `tests/fixtures/blog`. When you change the output on purpose, review the new snapshots and accept them:
+`tests/snapshots.rs` records everything lara2rust generates from the fixtures in `tests/fixtures`, and checks that every generated file parses as Rust. `blog` is a typical small application; `edge-cases` holds synthetic versions of constructs that broke conversions of real applications. When you change the output on purpose, review the new snapshots and accept them:
 
 ```shell
 cargo install cargo-insta
 cargo insta review
 ```
 
-When you add support for a new construct, add it to the fixture too, so the snapshot and the compile check cover it.
+When you add support for a new construct, add it to `blog`, so the snapshot and the compile check cover it. When you fix a bug found on a real application, add a minimal, synthetic reproduction to `edge-cases`, without names from that application.
 
 ## Code layout
 

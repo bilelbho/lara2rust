@@ -1,0 +1,8 @@
+{
+    "name": "acme/edge-cases",
+    "type": "project",
+    "require": {
+        "php": "^8.2",
+        "laravel/framework": "^11.9"
+    }
+}
