@@ -9,7 +9,7 @@ use anstyle::{AnsiColor, Style};
 use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
-use lara2rust::codegen::WriteOptions;
+use lara2rust::codegen::{WriteOptions, WrittenFile};
 use lara2rust::convert::{self, Component, Options};
 use lara2rust::project::Project;
 use lara2rust::report::{self, Report};
@@ -149,10 +149,13 @@ fn convert(args: &ConvertArgs) -> Result<()> {
         Options { components: args.only.iter().copied().collect() }
     };
     let conversion = convert::convert(&project, &options);
-    let written = conversion
-        .output
-        .write(&args.into, WriteOptions { force: args.force, dry_run: args.dry_run })
-        .with_context(|| format!("cannot write into {}", args.into.display()))?;
+    let written = match conversion.output.write(&args.into, WriteOptions { force: args.force, dry_run: args.dry_run }) {
+        Ok(written) => written,
+        Err(error) => {
+            report_partial_write(&error.written, args.dry_run);
+            return Err(anyhow::Error::new(error).context(format!("cannot write into {}", args.into.display())));
+        }
+    };
     let report = Report::build(&project, &conversion, written);
 
     if !args.no_report && !args.dry_run {
@@ -171,6 +174,19 @@ fn convert(args: &ConvertArgs) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Lists the files a failed write already changed, so the user knows what is
+/// on disk.
+fn report_partial_write(written: &[WrittenFile], dry_run: bool) {
+    let changed: Vec<_> = written.iter().filter(|file| file.status.changes_disk()).collect();
+    if dry_run || changed.is_empty() {
+        return;
+    }
+    eprintln!("These files were written before the error:");
+    for file in changed {
+        eprintln!("  {:<11} {}", file.status.label(), file.path);
+    }
 }
 
 fn render(report: &Report, format: Format, verbose: bool) -> Result<String> {

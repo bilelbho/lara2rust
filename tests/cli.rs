@@ -194,3 +194,22 @@ fn reports_files_that_are_not_utf8_and_keeps_going() {
     assert!(codes.contains(&("php-encoding", "app/Models/Cafe.php")), "{codes:?}");
     assert!(codes.contains(&("composer-json", "composer.json")), "{codes:?}");
 }
+
+#[test]
+fn convert_names_the_file_it_cannot_write() {
+    let into = tempfile::tempdir().unwrap();
+    // A file where the generated routes directory goes; files are written in
+    // path order, so the migrations and models come first.
+    fs::create_dir_all(into.path().join("src")).unwrap();
+    fs::write(into.path().join("src/routes"), "").unwrap();
+    lara2rust()
+        .args(["convert", "--no-report"])
+        .arg(fixture())
+        .arg("--into")
+        .arg(into.path())
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("These files were written before the error:"))
+        .stderr(predicate::str::contains("database/migrations/"))
+        .stderr(predicate::str::contains("cannot write src/routes/"));
+}

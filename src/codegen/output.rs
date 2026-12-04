@@ -7,9 +7,8 @@
 //! skipped unless `--force` is given.
 
 use std::collections::BTreeMap;
-use std::fs;
-use std::io;
 use std::path::Path;
+use std::{error, fmt, fs, io};
 
 use serde::Serialize;
 
@@ -36,6 +35,11 @@ pub enum FileStatus {
 }
 
 impl FileStatus {
+    /// Whether writing a file with this status changes what is on disk.
+    pub fn changes_disk(self) -> bool {
+        matches!(self, Self::Created | Self::Overwritten | Self::Updated)
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Created => "created",
@@ -55,6 +59,28 @@ pub struct WrittenFile {
     /// The PHP file the Rust file was generated from.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
+}
+
+/// A file that could not be written, and the files written before it.
+#[derive(Debug)]
+pub struct WriteError {
+    /// The file that failed, relative to the output directory.
+    pub path: String,
+    /// The files handled before the failure; some of them may be on disk.
+    pub written: Vec<WrittenFile>,
+    pub source: io::Error,
+}
+
+impl fmt::Display for WriteError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "cannot write {}", self.path)
+    }
+}
+
+impl error::Error for WriteError {
+    fn source(&self) -> Option<&(dyn error::Error + 'static)> {
+        Some(&self.source)
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -148,48 +174,54 @@ impl OutputTree {
         })
     }
 
-    /// Writes every file under `root`.
-    pub fn write(&self, root: &Path, options: WriteOptions) -> io::Result<Vec<WrittenFile>> {
+    /// Writes every file under `root`. On failure, the error names the file
+    /// and lists the files handled before it.
+    pub fn write(&self, root: &Path, options: WriteOptions) -> Result<Vec<WrittenFile>, WriteError> {
         let mut written = Vec::with_capacity(self.files.len());
         for (relative, file) in &self.files {
-            let path = root.join(relative);
-            let existing = match fs::read_to_string(&path) {
-                Ok(contents) => Some(contents),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-                Err(error) => return Err(error),
-            };
-            let (status, contents, origin) = match file {
-                OutputFile::Source { contents, origin } => {
-                    let status = match &existing {
-                        None => FileStatus::Created,
-                        Some(current) if current == contents => FileStatus::Unchanged,
-                        Some(_) if options.force => FileStatus::Overwritten,
-                        Some(_) => FileStatus::Skipped,
-                    };
-                    (status, contents.clone(), origin.clone())
-                }
-                OutputFile::Lines(lines) => {
-                    let current = existing.as_deref().unwrap_or_default();
-                    let merged = merge_lines(current, lines);
-                    let status = match &existing {
-                        None => FileStatus::Created,
-                        Some(current) if *current == merged => FileStatus::Unchanged,
-                        Some(_) => FileStatus::Updated,
-                    };
-                    (status, merged, None)
-                }
-            };
-            if !options.dry_run && matches!(status, FileStatus::Created | FileStatus::Overwritten | FileStatus::Updated)
-            {
-                if let Some(parent) = path.parent() {
-                    fs::create_dir_all(parent)?;
-                }
-                fs::write(&path, contents)?;
+            match write_file(&root.join(relative), file, options) {
+                Ok((status, origin)) => written.push(WrittenFile { path: relative.clone(), status, origin }),
+                Err(source) => return Err(WriteError { path: relative.clone(), written, source }),
             }
-            written.push(WrittenFile { path: relative.clone(), status, origin });
         }
         Ok(written)
     }
+}
+
+fn write_file(path: &Path, file: &OutputFile, options: WriteOptions) -> io::Result<(FileStatus, Option<String>)> {
+    let existing = match fs::read_to_string(path) {
+        Ok(contents) => Some(contents),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    let (status, contents, origin) = match file {
+        OutputFile::Source { contents, origin } => {
+            let status = match &existing {
+                None => FileStatus::Created,
+                Some(current) if current == contents => FileStatus::Unchanged,
+                Some(_) if options.force => FileStatus::Overwritten,
+                Some(_) => FileStatus::Skipped,
+            };
+            (status, contents.clone(), origin.clone())
+        }
+        OutputFile::Lines(lines) => {
+            let current = existing.as_deref().unwrap_or_default();
+            let merged = merge_lines(current, lines);
+            let status = match &existing {
+                None => FileStatus::Created,
+                Some(current) if *current == merged => FileStatus::Unchanged,
+                Some(_) => FileStatus::Updated,
+            };
+            (status, merged, None)
+        }
+    };
+    if !options.dry_run && status.changes_disk() {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(path, contents)?;
+    }
+    Ok((status, origin))
 }
 
 /// Appends the lines missing from `current`, keeping its existing content.
@@ -246,5 +278,21 @@ mod tests {
         let written = tree.write(dir.path(), WriteOptions { force: false, dry_run: true }).unwrap();
         assert_eq!(written[0].status, FileStatus::Created);
         assert!(!dir.path().join("a.rs").exists());
+    }
+
+    #[test]
+    fn write_errors_name_the_file_and_keep_what_was_written() {
+        let dir = tempfile::tempdir().unwrap();
+        // A file where the generator needs a directory.
+        fs::write(dir.path().join("b"), "").unwrap();
+        let mut tree = OutputTree::new();
+        tree.source("a.rs", "fn a() {}\n".into(), None);
+        tree.source("b/c.rs", "fn c() {}\n".into(), None);
+        let error = tree.write(dir.path(), WriteOptions::default()).unwrap_err();
+        assert_eq!(error.path, "b/c.rs");
+        assert_eq!(error.to_string(), "cannot write b/c.rs");
+        assert_eq!(error.written.len(), 1);
+        assert_eq!(error.written[0].path, "a.rs");
+        assert_eq!(error.written[0].status, FileStatus::Created);
     }
 }
