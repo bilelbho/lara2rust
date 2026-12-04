@@ -13,6 +13,7 @@ pub mod handlers;
 pub mod migrations;
 pub mod models;
 pub mod registry;
+pub mod relation_graph;
 pub mod requests;
 pub mod routes;
 pub mod validation;
@@ -23,6 +24,7 @@ use std::fmt;
 use serde::Serialize;
 
 use crate::codegen::OutputTree;
+use crate::convert::relation_graph::RelationCycles;
 use crate::diagnostics::{Diagnostic, Diagnostics, FileDiagnostics};
 use crate::project::{FileKind, Project};
 use crate::schema::Schema;
@@ -118,11 +120,13 @@ pub fn convert(project: &Project, options: &Options) -> Conversion {
     let mut registry = Registry::build(project);
 
     if options.wants(Component::Models) {
+        let cycles = RelationCycles::build(project, &registry);
         for file in project.files_of(FileKind::Model) {
             models::convert(
                 file,
                 &schema,
                 &registry,
+                &cycles,
                 &mut output,
                 &mut FileDiagnostics::new(file.relative.clone(), &mut sink),
             );

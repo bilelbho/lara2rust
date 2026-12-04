@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::codegen::naming::{file_stem, ident, singular, snake, table_for_model};
 use crate::codegen::{OutputTree, RustWriter, TODO, string_literal};
 use crate::convert::registry::{ModelInfo, Registry};
+use crate::convert::relation_graph::RelationCycles;
 use crate::diagnostics::FileDiagnostics;
 use crate::php::{ChainRoot, Class, Expr, Method, Visibility, short_name};
 use crate::project::SourceFile;
@@ -20,12 +21,13 @@ pub fn convert(
     file: &SourceFile,
     schema: &Schema,
     registry: &Registry,
+    cycles: &RelationCycles,
     output: &mut OutputTree,
     diags: &mut FileDiagnostics<'_>,
 ) {
     for class in &file.php.classes {
         let Some(info) = class.fqcn.as_deref().and_then(|fqcn| registry.model(fqcn)) else { continue };
-        let contents = ModelWriter::new(class, info, schema, registry, diags).write(&file.relative);
+        let contents = ModelWriter::new(class, info, schema, registry, cycles, diags).write(&file.relative);
         output.source(format!("src/models/{}.rs", file_stem(&info.module)), contents, Some(&file.relative));
         output.ensure_module("src/models/mod.rs", &info.module, Some(&info.name), false);
     }
@@ -43,6 +45,7 @@ struct ModelWriter<'a, 'd> {
     info: &'a ModelInfo,
     schema: &'a Schema,
     registry: &'a Registry,
+    cycles: &'a RelationCycles,
     diags: &'a mut FileDiagnostics<'d>,
     imports: BTreeSet<String>,
     model_imports: BTreeSet<String>,
@@ -57,6 +60,7 @@ impl<'a, 'd> ModelWriter<'a, 'd> {
         info: &'a ModelInfo,
         schema: &'a Schema,
         registry: &'a Registry,
+        cycles: &'a RelationCycles,
         diags: &'a mut FileDiagnostics<'d>,
     ) -> Self {
         Self {
@@ -64,6 +68,7 @@ impl<'a, 'd> ModelWriter<'a, 'd> {
             info,
             schema,
             registry,
+            cycles,
             diags,
             imports: BTreeSet::new(),
             model_imports: BTreeSet::new(),
@@ -143,10 +148,15 @@ impl<'a, 'd> ModelWriter<'a, 'd> {
 
         let mut writer = RustWriter::new();
         writer.doc(format!("Converted from `{origin}` by lara2rust."));
-        self.relation_types.insert("model");
         // The writer groups these into `laravel::model::{BelongsTo, model}`.
+        // A relationship left out as a TODO needs no import.
+        writer.import("laravel::model::model");
+        let declared = relations.iter().filter(|relation| !relation.ty.is_empty()).map(|relation| relation.ty.as_str());
+        let declared = declared.collect::<Vec<_>>().join("\n");
         for name in &self.relation_types {
-            writer.import(format!("laravel::model::{name}"));
+            if mentions(&declared, name) {
+                writer.import(format!("laravel::model::{name}"));
+            }
         }
         // A cast can replace the column's type, so import only the types the
         // fields still use.
@@ -393,10 +403,11 @@ impl<'a, 'd> ModelWriter<'a, 'd> {
                 relations.push(todo_relation(&format!("port the `{kind}` relationship `{field}` by hand.")));
                 continue;
             }
-            let related = calls[0].arg(0, "related").and_then(|arg| match arg {
-                Expr::ClassName(class) => self.registry.model(class).cloned(),
+            let related_class = match calls[0].arg(0, "related") {
+                Some(Expr::ClassName(class)) => Some(class.as_str()),
                 _ => None,
-            });
+            };
+            let related = related_class.and_then(|class| self.registry.model(class).cloned());
             let Some(related) = related else {
                 self.diags.todo(
                     "model-relation",
@@ -409,11 +420,28 @@ impl<'a, 'd> ModelWriter<'a, 'd> {
                 continue;
             };
             let extra: Vec<&str> = calls[1..].iter().map(|call| call.name).collect();
-            let relation = match kind {
+            let mut relation = match kind {
                 "hasMany" | "hasOne" => self.has_relation(kind, &field, &related, &calls[0], &extra, line),
                 "belongsTo" => self.belongs_to(&method.name, &field, &related, &calls[0], line),
                 _ => self.belongs_to_many(&field, &related, &calls[0], &extra, line),
             };
+            let cycle = self.class.fqcn.as_deref().and_then(|model| self.cycles.left_out(model, &method.name));
+            if let Some(size) = cycle.filter(|_| !relation.ty.is_empty()) {
+                self.diags.todo(
+                    "model-relation-cycle",
+                    line,
+                    format!(
+                        "the `{field}` relationship was left out: {size} models relate to each other in a cycle, \
+                         which rustc cannot type-check in reasonable time"
+                    ),
+                );
+                relation = todo_relation(&format!(
+                    "`{field}` is left out because {size} models relate to each other in a cycle, which rustc \
+                     cannot type-check in reasonable time. Query `{}` directly, or declare `{} pub {field}: {},` \
+                     once fewer models are in the cycle.",
+                    related.name, relation.attribute, relation.ty
+                ));
+            }
             // Import the related model only when its relationship is declared.
             if !relation.ty.is_empty()
                 && related.name != self.info.name
@@ -894,7 +922,14 @@ mod tests {
         };
         let mut output = OutputTree::new();
         let mut sink = Diagnostics::new();
-        convert(&file, &schema(), &registry(), &mut output, &mut FileDiagnostics::new("app/Models/X.php", &mut sink));
+        convert(
+            &file,
+            &schema(),
+            &registry(),
+            &RelationCycles::default(),
+            &mut output,
+            &mut FileDiagnostics::new("app/Models/X.php", &mut sink),
+        );
         (output, sink)
     }
 
@@ -999,7 +1034,14 @@ class Page extends Model
         };
         let mut output = OutputTree::new();
         let mut sink = Diagnostics::new();
-        convert(&file, &schema, &registry, &mut output, &mut FileDiagnostics::new("app/Models/Page.php", &mut sink));
+        convert(
+            &file,
+            &schema,
+            &registry,
+            &RelationCycles::default(),
+            &mut output,
+            &mut FileDiagnostics::new("app/Models/Page.php", &mut sink),
+        );
         let rust = output.render("src/models/page.rs").unwrap();
 
         assert!(rust.contains("    #[key]\n    pub uuid: Uuid,"), "{rust}");
@@ -1009,6 +1051,32 @@ class Page extends Model
         );
         assert!(rust.contains("pub rows: HasMany<crate::models::PageRow>,"), "{rust}");
         assert!(rust.contains("use crate::models::User;"), "{rust}");
+    }
+
+    #[test]
+    fn leaves_out_relationships_that_close_a_large_cycle() {
+        let file = SourceFile {
+            path: "app/Models/Post.php".into(),
+            relative: "app/Models/Post.php".into(),
+            kind: FileKind::Model,
+            php: php::parse(
+                "x.php",
+                r"<?php namespace App\Models; class Post extends Model {
+                    public function user() { return $this->belongsTo(User::class); }
+                    public function tags() { return $this->belongsToMany(Tag::class); }
+                }",
+            ),
+        };
+        let mut cycles = RelationCycles::default();
+        cycles.leave_out(r"App\Models\Post", "tags", 40);
+        let (mut output, mut sink) = (OutputTree::new(), Diagnostics::new());
+        let mut diags = FileDiagnostics::new("app/Models/Post.php", &mut sink);
+        convert(&file, &schema(), &registry(), &cycles, &mut output, &mut diags);
+        let rust = output.render("src/models/post.rs").unwrap();
+        assert!(rust.contains("use laravel::model::{BelongsTo, model};"), "{rust}");
+        assert!(rust.contains("use crate::models::User;"), "{rust}");
+        assert!(rust.contains("declare `#[belongs_to_many] pub tags: BelongsToMany<Tag>,` once"), "{rust}");
+        assert!(sink.iter().any(|diag| diag.code == "model-relation-cycle"));
     }
 
     #[test]
