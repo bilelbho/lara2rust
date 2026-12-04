@@ -1,6 +1,10 @@
-# lara2rust
+<p align="center">
+  <img src="assets/logo.svg" alt="lara2rust logo" width="280">
+</p>
 
-**Port a Laravel (PHP) application to [Laravel for Rust](https://github.com/laravel/rust).**
+<h1 align="center">lara2rust</h1>
+
+<p align="center"><strong>Port a Laravel (PHP) application to <a href="https://github.com/laravel/rust">Laravel for Rust</a>.</strong></p>
 
 lara2rust reads a Laravel application and generates the matching Laravel for Rust code: migrations, models, form requests, route files, and typed handler stubs. Everything it cannot translate is listed in a report and marked with a `TODO(lara2rust)` comment in the generated code, so you always know what is left.
 

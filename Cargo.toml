@@ -9,7 +9,7 @@ readme = "README.md"
 repository = "https://github.com/bilelbho/lara2rust"
 keywords = ["laravel", "php", "migration", "codegen", "cli"]
 categories = ["command-line-utilities", "development-tools"]
-exclude = ["/.github", "/tests/fixtures/**/vendor"]
+exclude = ["/.github", "/assets", "/tests/fixtures/**/vendor"]
 
 [[bin]]
 name = "lara2rust"
