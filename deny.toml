@@ -1,0 +1,25 @@
+# Supply-chain checks for `cargo deny check`, run in CI.
+
+[graph]
+all-features = true
+
+[advisories]
+ignore = [
+    # `paste` is unmaintained. It is a build-time macro that the PHP parser
+    # (mago-syntax) depends on; there is no maintained release to move to yet.
+    { id = "RUSTSEC-2024-0436", reason = "build-time only, pulled in by mago-syntax" },
+]
+
+[licenses]
+# Permissive licenses compatible with lara2rust's MIT license.
+allow = ["Apache-2.0", "CC0-1.0", "ISC", "MIT", "MIT-0", "Unicode-3.0", "Unlicense", "Zlib"]
+
+[bans]
+# Duplicate versions (such as two `syn` majors) come from dependencies and
+# only cost build time.
+multiple-versions = "warn"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
