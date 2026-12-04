@@ -153,10 +153,16 @@ impl Project {
 
             let source = fs::read_to_string(path).with_context(|| format!("cannot read {relative}"))?;
             let php = php::parse(&relative, &source);
-            let kind = if location_kind == FileKind::Other { kind_from_class(&php) } else { location_kind };
+            let kind = match location_kind {
+                FileKind::Other => kind_from_class(&php),
+                // Packages keep their own definitions in `routes/`, such as breadcrumbs.
+                FileKind::Routes if !source.contains("Route::") => FileKind::Other,
+                kind => kind,
+            };
             files.push(SourceFile { path: path.to_path_buf(), relative, kind, php });
         }
 
+        inherit_kinds(&mut files);
         Ok(Self { root, composer, files, frontend, test_files })
     }
 
@@ -229,11 +235,56 @@ fn kind_from_location(relative: &str) -> Option<FileKind> {
     Some(kind)
 }
 
+/// Classifies classes that extend one of the project's own base classes, such
+/// as `class Page extends Acme\App\Model`, like their base class.
+fn inherit_kinds(files: &mut [SourceFile]) {
+    const INHERITED: &[FileKind] = &[
+        FileKind::Model,
+        FileKind::FormRequest,
+        FileKind::Controller,
+        FileKind::Mail,
+        FileKind::Notification,
+        FileKind::Command,
+    ];
+    loop {
+        let kinds: std::collections::HashMap<String, FileKind> = files
+            .iter()
+            .flat_map(|file| file.php.classes.iter().filter_map(move |class| Some((class.fqcn.clone()?, file.kind))))
+            .collect();
+        let mut changed = false;
+        for file in files.iter_mut().filter(|file| file.kind == FileKind::Other) {
+            let inherited = file
+                .php
+                .primary_class()
+                .and_then(|class| class.extends.as_deref())
+                .and_then(|parent| kinds.get(parent))
+                .filter(|kind| INHERITED.contains(kind));
+            if let Some(&kind) = inherited {
+                file.kind = kind;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+}
+
 /// Classifies a class outside Laravel's usual directories by its parent class
 /// and interfaces.
 fn kind_from_class(php: &PhpFile) -> FileKind {
     let Some(class) = php.primary_class() else { return FileKind::Other };
-    let parent = class.extends.as_deref().map(short_name).unwrap_or_default();
+    let parent_fqcn = class.extends.as_deref().unwrap_or_default();
+    if matches!(
+        parent_fqcn,
+        "Illuminate\\Database\\Eloquent\\Model"
+            | "Illuminate\\Foundation\\Auth\\User"
+            | "Illuminate\\Database\\Eloquent\\Relations\\Pivot"
+            | "Illuminate\\Database\\Eloquent\\Relations\\MorphPivot"
+    ) {
+        return FileKind::Model;
+    }
+    let parent = short_name(parent_fqcn);
     match parent {
         "Model" | "Authenticatable" | "Pivot" => FileKind::Model,
         "FormRequest" => FileKind::FormRequest,

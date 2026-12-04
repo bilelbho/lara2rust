@@ -118,6 +118,17 @@ impl InputBuilder {
                 notes.push("A rule without a literal field name was skipped.".to_owned());
                 continue;
             };
+            if key == "*" || key.starts_with("*.") {
+                diags.todo(
+                    "validation-root-wildcard",
+                    line,
+                    format!("the rule for `{key}` validates the request body as a list or map, not as named fields"),
+                );
+                notes.push(format!(
+                    "`{key}`: the body is a list or map, so accept it as `Json<…>` and validate each entry by hand."
+                ));
+                continue;
+            }
             let specs = rule_specs(&item.value);
             let (base, element) = match key.split_once('.') {
                 Some((base, "*")) => (base, true),
@@ -312,6 +323,22 @@ impl InputBuilder {
         match result {
             Ok(rules) => {
                 for rule in rules {
+                    // Laravel checks each element of an array against `exists`/`unique`.
+                    let rule =
+                        if kind == ValueKind::List && (rule.starts_with("exists(") || rule.starts_with("unique(")) {
+                            format!("each({rule})")
+                        } else {
+                            rule
+                        };
+                    let this_rule = rule_name(&rule);
+                    if field.rules.iter().any(|existing| rule_name(existing) == this_rule) {
+                        let message = format!(
+                            "a second `{this_rule}` rule cannot be declared on one field; check `{rule}` in the handler"
+                        );
+                        diags.todo("validation-duplicate-rule", line, format!("`{}`: {message}", field.key));
+                        field.todos.push(message);
+                        continue;
+                    }
                     field.rules.push(self.shorten_model_paths(rule));
                 }
             }
@@ -403,17 +430,38 @@ fn wrap(wrapper: Wrapper, base: &str) -> String {
 fn rule_specs(value: &Expr) -> Vec<RuleSpec<'_>> {
     match value {
         Expr::String(text) => text.split('|').filter(|part| !part.is_empty()).map(parse_text_rule).collect(),
+        // Laravel does not split the strings of a rules array on `|`, which is
+        // how a regex containing `|` is written.
         Expr::Array(items) => items
             .iter()
-            .flat_map(|item| match &item.value {
-                Expr::String(text) => {
-                    text.split('|').filter(|part| !part.is_empty()).map(parse_text_rule).collect::<Vec<_>>()
-                }
-                other => vec![RuleSpec::Object(other)],
+            .map(|item| match &item.value {
+                Expr::String(text) => parse_text_rule(text),
+                other => fluent_rule(other).unwrap_or(RuleSpec::Object(other)),
             })
             .collect(),
-        other => vec![RuleSpec::Object(other)],
+        other => vec![fluent_rule(other).unwrap_or(RuleSpec::Object(other))],
     }
+}
+
+/// `Rule::required()`, `Rule::string()`, and other fluent rules without
+/// arguments or chained calls are the text rule of the same name.
+fn fluent_rule(expr: &Expr) -> Option<RuleSpec<'static>> {
+    let Expr::StaticCall { class, method, args } = expr else { return None };
+    let handled = matches!(
+        method.as_str(),
+        "unique"
+            | "exists"
+            | "in"
+            | "notIn"
+            | "enum"
+            | "requiredIf"
+            | "prohibitedIf"
+            | "excludeIf"
+            | "when"
+            | "dimensions"
+    );
+    (short_name(class) == "Rule" && args.is_empty() && !handled)
+        .then(|| RuleSpec::Text { name: crate::codegen::naming::snake(method), params: Vec::new() })
 }
 
 fn parse_text_rule(text: &str) -> RuleSpec<'static> {
@@ -633,6 +681,12 @@ fn text_rule(
     }
 }
 
+/// The name of a translated rule: `unique("posts")` gives `unique`, and
+/// `each(exists("tags"))` gives `each`.
+fn rule_name(rule: &str) -> &str {
+    rule.split(['(', ' ', '=']).next().unwrap_or(rule)
+}
+
 /// The table of a model class: from the project when known, otherwise by
 /// Laravel's naming convention.
 fn table_of_model(model: &str, tables: &BTreeMap<String, String>) -> String {
@@ -682,7 +736,7 @@ fn object_rule(expr: &Expr, field: &str, tables: &BTreeMap<String, String>) -> R
         ("Rule", "enum") => {
             Err("validate the enum by declaring the field as a Rust enum that derives `Enum`".to_owned())
         }
-        ("Password", "defaults" | "min") => {
+        ("Password", "defaults" | "default" | "min") => {
             let mut options = Vec::new();
             if first.name == "min" {
                 options.push(format!(
@@ -1003,6 +1057,21 @@ pub struct StorePost {
     }
 
     #[test]
+    fn reads_fluent_rules_and_unsplit_array_strings() {
+        let (rust, diags) = rules(
+            r"[
+                'name' => [Rule::required(), Rule::string(), 'max:50'],
+                'code' => ['required', 'regex:/^(foo|bar)$/'],
+                'age' => [Rule::nullable(), Rule::integer()],
+            ]",
+        );
+        assert!(rust.contains("    #[validate(required, max_length(50))]\n    pub name: String,"), "{rust}");
+        assert!(rust.contains(r#"    #[validate(required, regex(r"^(foo|bar)$"))]"#), "{rust}");
+        assert!(rust.contains("    pub age: Option<i64>,"), "{rust}");
+        assert!(diags.is_empty(), "{:?}", diags.iter().collect::<Vec<_>>());
+    }
+
+    #[test]
     fn leaves_todos_for_untranslatable_rules() {
         let (rust, diags) = rules(
             r"[
@@ -1025,6 +1094,14 @@ pub struct StorePost {
             "// TODO(lara2rust): `address.city`: declare a nested `#[laravel::input]` struct for this field."
         ));
         assert_eq!(diags.len(), 4);
+    }
+
+    #[test]
+    fn skips_rules_for_the_whole_body() {
+        let (rust, diags) = rules("['*' => ['required', 'numeric']]");
+        assert!(!rust.contains("pub _"), "{rust}");
+        assert!(rust.contains("accept it as `Json<…>`"), "{rust}");
+        assert_eq!(diags.len(), 1);
     }
 
     #[test]

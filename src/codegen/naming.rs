@@ -50,7 +50,10 @@ pub fn ident(name: &str) -> String {
     if cleaned.is_empty() || cleaned.starts_with(|c: char| c.is_ascii_digit()) {
         cleaned.insert(0, '_');
     }
-    if KEYWORDS.contains(&cleaned.as_str()) {
+    if cleaned == "_" {
+        // `_` alone is a reserved pattern, not an identifier.
+        cleaned.push('_');
+    } else if KEYWORDS.contains(&cleaned.as_str()) {
         if matches!(cleaned.as_str(), "self" | "Self" | "super" | "crate") {
             cleaned.push('_');
         } else {
@@ -58,6 +61,11 @@ pub fn ident(name: &str) -> String {
         }
     }
     cleaned
+}
+
+/// The file name for a module: `r#box` lives in `box.rs`.
+pub fn file_stem(module: &str) -> &str {
+    module.strip_prefix("r#").unwrap_or(module)
 }
 
 /// Whether `name` is usable as a Rust identifier without changes.
@@ -93,6 +101,9 @@ mod tests {
         assert_eq!(ident("type"), "r#type");
         assert_eq!(ident("self"), "self_");
         assert_eq!(ident("2fa"), "_2fa");
+        assert_eq!(ident("_"), "__");
+        assert_eq!(file_stem("r#box"), "box");
+        assert_eq!(file_stem("post"), "post");
         assert!(is_plain_ident("title"));
         assert!(!is_plain_ident("match"));
     }

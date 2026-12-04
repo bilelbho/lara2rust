@@ -185,6 +185,9 @@ fn diagnostics(out: &mut String, report: &Report) {
     }
 }
 
+/// From about this many models, their relationships need a higher `recursion_limit`.
+const LARGE_MODEL_COUNT: usize = 40;
+
 fn next_steps(out: &mut String, report: &Report) {
     let _ = writeln!(out, "## Next steps\n");
     let mut steps = Vec::new();
@@ -204,6 +207,13 @@ fn next_steps(out: &mut String, report: &Report) {
                 skipped.join(", ")
             ));
         }
+    }
+    let models =
+        report.components.iter().find(|row| row.kind == crate::project::FileKind::Model).map_or(0, |row| row.files);
+    if models >= LARGE_MODEL_COUNT {
+        steps.push(format!(
+            "Add `#![recursion_limit = \"512\"]` at the top of `src/lib.rs`: with {models} related models, checking that they are `Send` exceeds the compiler's default limit."
+        ));
     }
     steps.push("Run `cargo check`, and fix what the compiler reports.".to_owned());
     steps.push("Search for `TODO(lara2rust)` and `todo!(` and port each item.".to_owned());

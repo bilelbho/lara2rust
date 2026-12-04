@@ -1,6 +1,7 @@
 //! Converts form requests (`app/Http/Requests`) into input structs under
 //! `src/http/requests`.
 
+use crate::codegen::naming::file_stem;
 use crate::codegen::{OutputTree, RustWriter};
 use crate::convert::registry::Registry;
 use crate::convert::validation::{InputBuilder, authorize_from, labels_from, write_struct};
@@ -45,7 +46,11 @@ pub fn convert(
             writer.line("#[laravel::input]");
             writer.line("#[validate(authenticated)]");
             writer.line(format!("pub struct {} {{}}", info.name));
-            output.source(format!("src/http/requests/{}.rs", info.module), writer.finish(), Some(&file.relative));
+            output.source(
+                format!("src/http/requests/{}.rs", file_stem(&info.module)),
+                writer.finish(),
+                Some(&file.relative),
+            );
             register(output, &info.module, &info.name);
             continue;
         };
@@ -75,7 +80,11 @@ pub fn convert(
             }
         }
         write_struct(&mut writer, &input);
-        output.source(format!("src/http/requests/{}.rs", info.module), writer.finish(), Some(&file.relative));
+        output.source(
+            format!("src/http/requests/{}.rs", file_stem(&info.module)),
+            writer.finish(),
+            Some(&file.relative),
+        );
         register(output, &info.module, &info.name);
     }
 }

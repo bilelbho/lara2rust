@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::codegen::naming::{ident, is_plain_ident, singular, snake, table_for_model};
+use crate::codegen::naming::{file_stem, ident, singular, snake, table_for_model};
 use crate::codegen::{OutputTree, RustWriter, TODO, string_literal};
 use crate::convert::registry::{ModelInfo, Registry};
 use crate::diagnostics::FileDiagnostics;
@@ -26,7 +26,7 @@ pub fn convert(
     for class in &file.php.classes {
         let Some(info) = class.fqcn.as_deref().and_then(|fqcn| registry.model(fqcn)) else { continue };
         let contents = ModelWriter::new(class, info, schema, registry, diags).write(&file.relative);
-        output.source(format!("src/models/{}.rs", info.module), contents, Some(&file.relative));
+        output.source(format!("src/models/{}.rs", file_stem(&info.module)), contents, Some(&file.relative));
         output.ensure_module("src/models/mod.rs", &info.module, Some(&info.name), false);
     }
 }
@@ -83,13 +83,44 @@ impl<'a, 'd> ModelWriter<'a, 'd> {
         let mut fields = Vec::new();
         match self.schema.table(&self.info.table) {
             Some(table) if !table.columns.is_empty() => {
+                // The key: `$primaryKey`, else the table's primary column, else `id`.
+                let mut key = primary_key
+                    .clone()
+                    .or_else(|| table.key().map(|column| column.name.clone()))
+                    .unwrap_or_else(|| "id".to_owned());
+                if table.created && table.column(&key).is_none() {
+                    // A model needs a key; mark the first column and flag it.
+                    let first = table.columns[0].name.clone();
+                    self.diags.todo(
+                        "model-key",
+                        line,
+                        format!(
+                            "the `{}` table has no single-column key; `{first}` was marked `#[key]`, so check it",
+                            self.info.table
+                        ),
+                    );
+                    fields.push(vec![format!("// {TODO}: choose the key column; the table has no single-column key.")]);
+                    key = first;
+                }
+                if !table.created {
+                    self.diags.todo(
+                        "model-table-incomplete",
+                        line,
+                        format!(
+                            "no migration creates the `{}` table (is it in a schema dump?), so only the columns that later migrations add are known",
+                            self.info.table
+                        ),
+                    );
+                    fields.push(vec![format!(
+                        "// {TODO}: add the columns that the `{}` table had before its first migration here.",
+                        self.info.table
+                    )]);
+                    if table.column(&key).is_none() {
+                        fields.push(vec!["pub id: i64,".to_owned()]);
+                    }
+                }
                 for column in &table.columns {
-                    fields.push(self.field(
-                        column,
-                        casts.get(&column.name).map(String::as_str),
-                        &hidden,
-                        primary_key.as_deref(),
-                    ));
+                    fields.push(self.field(column, casts.get(&column.name).map(String::as_str), &hidden, Some(&key)));
                 }
             }
             _ => {
@@ -113,12 +144,18 @@ impl<'a, 'd> ModelWriter<'a, 'd> {
         let mut writer = RustWriter::new();
         writer.doc(format!("Converted from `{origin}` by lara2rust."));
         self.relation_types.insert("model");
-        writer.import(format!(
-            "laravel::model::{{{}}}",
-            self.relation_types.iter().copied().collect::<Vec<_>>().join(", ")
-        ));
+        // The writer groups these into `laravel::model::{BelongsTo, model}`.
+        for name in &self.relation_types {
+            writer.import(format!("laravel::model::{name}"));
+        }
+        // A cast can replace the column's type, so import only the types the
+        // fields still use.
+        let field_text = fields.iter().flatten().map(String::as_str).collect::<Vec<_>>().join("\n");
         for import in &self.imports {
-            writer.import(import.clone());
+            let name = import.rsplit("::").next().unwrap_or(import);
+            if mentions(&field_text, name) {
+                writer.import(import.clone());
+            }
         }
         if !self.model_imports.is_empty() {
             let names: Vec<_> = self.model_imports.iter().cloned().collect();
@@ -219,7 +256,9 @@ impl<'a, 'd> ModelWriter<'a, 'd> {
             skip = true;
         } else if column.kind == ColumnKind::RememberToken {
             skip = true;
-        } else if let Some(cast) = cast {
+        } else if let Some(cast) = cast.filter(|_| primary_key.is_none_or(|key| key != column.name)) {
+            // Casts on the key, such as `'id' => 'string'`, only change its JSON form.
+            // Relationships need the column's own type.
             if let Some(cast_type) = self.cast_type(column, cast) {
                 ty = cast_type;
             }
@@ -230,10 +269,12 @@ impl<'a, 'd> ModelWriter<'a, 'd> {
 
         let is_timestamp_pair =
             matches!(column.name.as_str(), "created_at" | "updated_at") && column.kind == ColumnKind::Timestamp;
-        if column.nullable && !is_timestamp_pair {
+        let is_key = primary_key.is_some_and(|key| key == column.name);
+        // A model key is never optional, even if the column allows NULL.
+        if column.nullable && !is_timestamp_pair && !is_key {
             ty = format!("Option<{ty}>");
         }
-        if primary_key.is_some_and(|key| key == column.name) && column.name != "id" {
+        if is_key && column.name != "id" {
             attributes.push("#[key]".to_owned());
         }
         if column.has_default && !column.auto_increment && !column.nullable {
@@ -242,12 +283,10 @@ impl<'a, 'd> ModelWriter<'a, 'd> {
         if skip {
             attributes.push("#[serde(skip)]".to_owned());
         }
-        let field_name = if is_plain_ident(&column.name) {
-            column.name.clone()
-        } else {
+        let field_name = column_field_name(&column.name);
+        if field_name != column.name {
             attributes.push(format!("#[column({})]", string_literal(&column.name)));
-            ident(&column.name)
-        };
+        }
         attributes.push(format!("pub {field_name}: {ty},"));
         attributes
     }
@@ -333,7 +372,17 @@ impl<'a, 'd> ModelWriter<'a, 'd> {
             if !is_relation(kind) {
                 continue;
             }
-            let field = ident(&snake(&method.name));
+            let mut field = ident(&snake(&method.name));
+            // A relationship such as `ownedBy()` may share its name with the
+            // `owned_by` column, or with a method `#[model]` generates.
+            let taken = self
+                .schema
+                .table(&self.info.table)
+                .is_some_and(|table| table.columns.iter().any(|column| column_field_name(&column.name) == field))
+                || MODEL_METHODS.contains(&field.as_str());
+            if taken {
+                field = format!("{}_relation", field.trim_start_matches("r#"));
+            }
             let line = Some(method.line);
             if !matches!(kind, "hasMany" | "hasOne" | "belongsTo" | "belongsToMany") {
                 self.diags.todo(
@@ -359,16 +408,19 @@ impl<'a, 'd> ModelWriter<'a, 'd> {
                 )));
                 continue;
             };
-            if related.name != self.info.name {
-                self.model_imports.insert(related.name.clone());
-            }
-
             let extra: Vec<&str> = calls[1..].iter().map(|call| call.name).collect();
             let relation = match kind {
                 "hasMany" | "hasOne" => self.has_relation(kind, &field, &related, &calls[0], &extra, line),
                 "belongsTo" => self.belongs_to(&method.name, &field, &related, &calls[0], line),
                 _ => self.belongs_to_many(&field, &related, &calls[0], &extra, line),
             };
+            // Import the related model only when its relationship is declared.
+            if !relation.ty.is_empty()
+                && related.name != self.info.name
+                && !is_generated_type(&self.info.name, &related.name)
+            {
+                self.model_imports.insert(related.name.clone());
+            }
             relations.push(relation);
         }
         relations
@@ -385,10 +437,29 @@ impl<'a, 'd> ModelWriter<'a, 'd> {
     ) -> Relation {
         let mut args = Vec::new();
         let default_fk = format!("{}_id", snake(&self.info.name));
-        if let Some(fk) = call.arg(1, "foreignKey").and_then(Expr::as_str).filter(|fk| *fk != default_fk) {
-            args.push(format!("foreign_key = {}", string_literal(fk)));
+        let fk = call.arg(1, "foreignKey").and_then(Expr::as_str).unwrap_or(&default_fk).to_owned();
+        // The key lives on the related model, which must declare it as a field.
+        if self.schema.table(&related.table).and_then(|table| table.column(&fk)).is_none() {
+            self.diags.todo(
+                "model-relation-key",
+                line,
+                format!("the `{field}` relationship's key `{fk}` is not a known column of `{}`", related.table),
+            );
+            return todo_relation(&format!(
+                "declare the `{field}` relationship once `{}` has a `{fk}` field",
+                related.name
+            ));
         }
-        if let Some(local) = call.arg(2, "localKey").and_then(Expr::as_str).filter(|key| *key != "id") {
+        let local_key = call.arg(2, "localKey").and_then(Expr::as_str);
+        if let Some(mismatch) =
+            self.key_type_mismatch(field, (&related.table, &fk), (&self.info.table, local_key), line)
+        {
+            return mismatch;
+        }
+        if fk != default_fk {
+            args.push(format!("foreign_key = {}", string_literal(&fk)));
+        }
+        if let Some(local) = local_key.filter(|key| *key != "id") {
             args.push(format!("local_key = {}", string_literal(local)));
         }
         for modifier in extra {
@@ -402,12 +473,74 @@ impl<'a, 'd> ModelWriter<'a, 'd> {
             }
         }
         let (attribute, ty, rust) = if kind == "hasMany" {
-            ("has_many", format!("HasMany<{}>", related.name), "HasMany")
+            ("has_many", format!("HasMany<{}>", self.type_name(related)), "HasMany")
         } else {
-            ("has_one", format!("HasOne<Option<{}>>", related.name), "HasOne")
+            ("has_one", format!("HasOne<Option<{}>>", self.type_name(related)), "HasOne")
         };
         self.relation_types.insert(rust);
         Relation { attribute: relation_attribute(attribute, &args), field: field.to_owned(), ty }
+    }
+
+    /// How this model's file names a related model: by its imported name, or by
+    /// its path when the name clashes with a type `#[model]` generates here.
+    fn type_name(&self, related: &ModelInfo) -> String {
+        if is_generated_type(&self.info.name, &related.name) {
+            format!("crate::models::{}", related.name)
+        } else {
+            related.name.clone()
+        }
+    }
+
+    /// A TODO in place of a relationship whose foreign key column and the key
+    /// it references have different types, which the model would reject.
+    fn key_type_mismatch(
+        &mut self,
+        field: &str,
+        (fk_table, fk): (&str, &str),
+        (key_table, key): (&str, Option<&str>),
+        line: Option<usize>,
+    ) -> Option<Relation> {
+        let foreign = self.schema.table(fk_table)?.column(fk)?;
+        let key_table = self.schema.table(key_table)?;
+        let referenced = match key {
+            Some(name) => {
+                let Some(column) = key_table.column(name) else {
+                    // An explicit local or owner key must be a field of its model.
+                    self.diags.todo(
+                        "model-relation-key",
+                        line,
+                        format!(
+                            "the `{field}` relationship's key `{name}` is not a known column of `{}`",
+                            key_table.name
+                        ),
+                    );
+                    return Some(todo_relation(&format!(
+                        "declare the `{field}` relationship once `{}` has a `{name}` field",
+                        key_table.name
+                    )));
+                };
+                column
+            }
+            None => key_table.key()?,
+        };
+        // A key the relationship joins on must have the same type, and a key other
+        // than the model's own must not be NULL (the model key field is never `Option`).
+        let is_model_key = key_table.key().is_some_and(|key| key.name == referenced.name);
+        if foreign.kind == referenced.kind && (!referenced.nullable || is_model_key) {
+            return None;
+        }
+        self.diags.todo(
+            "model-relation-key",
+            line,
+            format!(
+                "the `{field}` relationship joins `{fk_table}.{fk}` ({:?}) to `{}.{}` ({:?}); align the column types first",
+                foreign.kind, key_table.name, referenced.name, referenced.kind
+            ),
+        );
+        Some(todo_relation(&format!(
+            "declare the `{field}` relationship once `{fk_table}.{fk}` and `{}.{}` have the same type",
+            key_table.name, referenced.name
+        )))
     }
 
     fn belongs_to(
@@ -424,23 +557,34 @@ impl<'a, 'd> ModelWriter<'a, 'd> {
         if fk != default_fk {
             args.push(format!("foreign_key = {}", string_literal(&fk)));
         }
-        if let Some(owner) = call.arg(2, "ownerKey").and_then(Expr::as_str).filter(|key| *key != "id") {
+        let owner_key = call.arg(2, "ownerKey").and_then(Expr::as_str);
+        if let Some(owner) = owner_key.filter(|key| *key != "id") {
             args.push(format!("owner_key = {}", string_literal(owner)));
+        }
+        if let Some(mismatch) =
+            self.key_type_mismatch(field, (&self.info.table, &fk), (&related.table, owner_key), line)
+        {
+            return mismatch;
         }
         let nullable =
             self.schema.table(&self.info.table).and_then(|table| table.column(&fk)).map(|column| column.nullable);
         if nullable.is_none() {
+            // `#[belongs_to]` needs the key as a field, so the relationship cannot be declared.
             self.diags.todo(
                 "model-relation-key",
                 line,
-                format!("the `{field}` relationship's key `{fk}` is not a column of `{}`", self.info.table),
+                format!("the `{field}` relationship's key `{fk}` is not a known column of `{}`", self.info.table),
             );
+            return todo_relation(&format!(
+                "declare the `{field}` relationship once the `{fk}` column is a field: `#[belongs_to] pub {field}: BelongsTo<{}>`",
+                related.name
+            ));
         }
         self.relation_types.insert("BelongsTo");
         let ty = if nullable == Some(true) {
-            format!("BelongsTo<Option<{}>>", related.name)
+            format!("BelongsTo<Option<{}>>", self.type_name(related))
         } else {
-            format!("BelongsTo<{}>", related.name)
+            format!("BelongsTo<{}>", self.type_name(related))
         };
         Relation { attribute: relation_attribute("belongs_to", &args), field: field.to_owned(), ty }
     }
@@ -485,7 +629,7 @@ impl<'a, 'd> ModelWriter<'a, 'd> {
         Relation {
             attribute: relation_attribute("belongs_to_many", &args),
             field: field.to_owned(),
-            ty: format!("BelongsToMany<{}>", related.name),
+            ty: format!("BelongsToMany<{}>", self.type_name(related)),
         }
     }
 
@@ -559,6 +703,55 @@ impl<'a, 'd> ModelWriter<'a, 'd> {
             writer.quote("", &method.source);
         }
     }
+}
+
+/// Methods that `#[model]` generates, which a field cannot be named.
+const MODEL_METHODS: &[&str] = &[
+    "query",
+    "all",
+    "find",
+    "find_or_fail",
+    "find_many",
+    "first_where",
+    "create",
+    "destroy",
+    "first_or_create",
+    "update_or_create",
+    "insert",
+    "upsert",
+    "update",
+    "increment",
+    "decrement",
+    "delete",
+    "fresh",
+    "refresh",
+    "is",
+    "is_not",
+    "load",
+    "load_missing",
+    "load_count",
+    "load_exists",
+    "load_sum",
+    "load_max",
+    "load_min",
+    "load_avg",
+    "without_relations",
+    "replicate",
+    "delete_quietly",
+    "fill",
+    "quietly",
+    "factory",
+];
+
+/// The Rust field for a column: its name, unless that is a keyword or the name
+/// of a method `#[model]` generates (`create` becomes `create_column`).
+fn column_field_name(column: &str) -> String {
+    if MODEL_METHODS.contains(&column) { format!("{column}_column") } else { ident(column) }
+}
+
+/// Types `#[model]` generates next to each model, such as `PostRow`.
+fn is_generated_type(model: &str, other: &str) -> bool {
+    other.strip_prefix(model).is_some_and(|suffix| matches!(suffix, "Row" | "Create" | "Update" | "MassUpdate"))
 }
 
 fn todo_relation(message: &str) -> Relation {
@@ -638,6 +831,16 @@ pub fn model_for_table(table: &str) -> String {
     crate::codegen::naming::pascal(&singular(table))
 }
 
+/// Whether `text` uses `name` as a whole word.
+fn mentions(text: &str, name: &str) -> bool {
+    let is_word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    text.match_indices(name).any(|(start, _)| {
+        let before = text[..start].chars().next_back();
+        let after = text[start + name.len()..].chars().next();
+        !before.is_some_and(is_word) && !after.is_some_and(is_word)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -696,6 +899,12 @@ mod tests {
     }
 
     #[test]
+    fn matches_whole_words_only() {
+        assert!(mentions("pub amount: Option<Decimal>,", "Decimal"));
+        assert!(!mentions("pub amount: DecimalString,", "Decimal"));
+    }
+
+    #[test]
     fn converts_a_user_model() {
         let (output, _) = run(r"<?php
 namespace App\Models;
@@ -749,6 +958,57 @@ pub struct User {
 "
         );
         assert_eq!(output.render("src/models/mod.rs").unwrap(), "mod user;\npub use user::User;\n");
+    }
+
+    #[test]
+    fn avoids_names_the_model_macro_reserves() {
+        let mut schema = schema();
+        let pages = schema.create("pages");
+        let mut uuid = Column::new("uuid", ColumnKind::Uuid);
+        uuid.primary = true;
+        uuid.nullable = true;
+        pages.upsert(uuid);
+        pages.upsert(Column::new("create", ColumnKind::Boolean));
+        pages.upsert(Column::new("owned_by", ColumnKind::Integer));
+        let mut registry = registry();
+        for name in ["Page", "PageRow"] {
+            registry.models.insert(
+                format!("App\\Models\\{name}"),
+                ModelInfo { name: name.to_owned(), module: snake(name), table: table_for_model(name) },
+            );
+        }
+        let rows = schema.create("page_rows");
+        rows.upsert(Column::new("id", ColumnKind::Integer));
+        rows.upsert(Column::new("page_id", ColumnKind::Uuid));
+
+        let file = SourceFile {
+            path: "app/Models/Page.php".into(),
+            relative: "app/Models/Page.php".into(),
+            kind: FileKind::Model,
+            php: php::parse(
+                "x.php",
+                r"<?php
+namespace App\Models;
+class Page extends Model
+{
+    public function ownedBy() { return $this->belongsTo(User::class, 'owned_by'); }
+    public function rows() { return $this->hasMany(PageRow::class, 'page_id', 'uuid'); }
+}
+",
+            ),
+        };
+        let mut output = OutputTree::new();
+        let mut sink = Diagnostics::new();
+        convert(&file, &schema, &registry, &mut output, &mut FileDiagnostics::new("app/Models/Page.php", &mut sink));
+        let rust = output.render("src/models/page.rs").unwrap();
+
+        assert!(rust.contains("    #[key]\n    pub uuid: Uuid,"), "{rust}");
+        assert!(rust.contains("    #[column(\"create\")]\n    pub create_column: bool,"), "{rust}");
+        assert!(
+            rust.contains("    #[belongs_to(foreign_key = \"owned_by\")]\n    pub owned_by_relation: BelongsTo<User>,")
+        );
+        assert!(rust.contains("pub rows: HasMany<crate::models::PageRow>,"), "{rust}");
+        assert!(rust.contains("use crate::models::User;"), "{rust}");
     }
 
     #[test]

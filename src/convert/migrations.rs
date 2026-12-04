@@ -46,7 +46,10 @@ pub fn convert(file: &SourceFile, schema: &mut Schema, output: &mut OutputTree, 
     let mut body = MigrationBody::default();
     let mut framework_macros: Vec<(&str, &str)> = Vec::new();
 
-    for stmt in &up.body {
+    let mut statements = Vec::new();
+    expand(&up.body, class, 0, &mut statements, diags);
+
+    for stmt in statements {
         if let Some(group) = framework_group(stmt) {
             replay_framework_table(stmt, schema);
             if !framework_macros.iter().any(|(_, name)| *name == group.2) {
@@ -81,6 +84,89 @@ pub fn convert(file: &SourceFile, schema: &mut Schema, output: &mut OutputTree, 
     }
     if !body.is_empty() {
         output.source(base, body.render(&file.relative), Some(&file.relative));
+    }
+}
+
+/// Flattens what `up()` runs: calls to the migration's own helper methods are
+/// inlined, and guards that only make a migration safe to re-run are unwrapped.
+fn expand<'a>(
+    statements: &'a [Stmt],
+    class: &'a Class,
+    depth: usize,
+    out: &mut Vec<&'a Stmt>,
+    diags: &mut FileDiagnostics<'_>,
+) {
+    for stmt in statements {
+        if let Some((inner, note)) = guard_body(stmt) {
+            if let Some((code, message)) = note {
+                diags.info(code, Some(stmt.line), message);
+            }
+            expand(inner, class, depth, out, diags);
+            continue;
+        }
+        if depth < 8
+            && let StmtKind::Expr(Expr::MethodCall { object, method, args }) = &stmt.kind
+            && matches!(object.as_ref(), Expr::Var(var) if var == "this")
+            && args.is_empty()
+            && let Some(helper) = class.method(method)
+        {
+            expand(&helper.body, class, depth + 1, out, diags);
+            continue;
+        }
+        out.push(stmt);
+    }
+}
+
+type GuardNote = Option<(&'static str, &'static str)>;
+
+/// The statements inside a wrapper that a forward-only migration does not
+/// need: a `try`/`catch`, a bare block, or a check that a table or column
+/// exists. Returns `None` for any other statement.
+fn guard_body(stmt: &Stmt) -> Option<(&[Stmt], GuardNote)> {
+    match &stmt.kind {
+        StmtKind::Block(body) => Some((body, None)),
+        StmtKind::Try { body, has_finally: false } => Some((
+            body,
+            Some((
+                "migration-try-dropped",
+                "the `try`/`catch` around this change was dropped: a failed migration stops `laravel migrate`",
+            )),
+        )),
+        // `if (Schema::hasTable('x')) { return; }` skips a migration that already ran.
+        StmtKind::If { condition, then, otherwise }
+            if otherwise.is_empty()
+                && is_schema_check(condition)
+                && matches!(then.as_slice(), [Stmt { kind: StmtKind::Return(None), .. }]) =>
+        {
+            Some((
+                &[],
+                Some((
+                    "migration-check-dropped",
+                    "the early `return` for an already-applied change was dropped: Laravel runs each migration once",
+                )),
+            ))
+        }
+        StmtKind::If { condition, then, otherwise } if otherwise.is_empty() && is_schema_check(condition) => Some((
+            then,
+            Some((
+                "migration-check-dropped",
+                "the table or column existence check was dropped: Laravel records each migration and runs it once",
+            )),
+        )),
+        _ => None,
+    }
+}
+
+/// `Schema::hasTable(...)`, `!Schema::hasColumn(...)`, and the like.
+fn is_schema_check(condition: &Expr) -> bool {
+    match condition {
+        Expr::Not(inner) => is_schema_check(inner),
+        Expr::And(lhs, rhs) => is_schema_check(lhs) && is_schema_check(rhs),
+        Expr::StaticCall { class, method, .. } => {
+            short_name(class) == "Schema"
+                && matches!(method.as_str(), "hasTable" | "hasColumn" | "hasColumns" | "hasIndex" | "hasView")
+        }
+        _ => false,
     }
 }
 
@@ -315,6 +401,15 @@ impl ColumnDef {
 
 impl Blueprint<'_> {
     fn statement(&mut self, stmt: &Stmt, diags: &mut FileDiagnostics<'_>) {
+        if let Some((inner, note)) = guard_body(stmt) {
+            if let Some((code, message)) = note {
+                diags.info(code, Some(stmt.line), message);
+            }
+            for inner in inner {
+                self.statement(inner, diags);
+            }
+            return;
+        }
         let StmtKind::Expr(expr) = &stmt.kind else {
             self.todo(stmt, diags);
             return;
@@ -378,6 +473,8 @@ impl Blueprint<'_> {
                     column_mods.push(".nullable()".to_owned());
                     def.columns.iter_mut().for_each(|column| column.nullable = true);
                 }
+                // `->default(null)` only restates that a nullable column defaults to NULL.
+                "default" if argument(args, 0, "value") == Some(&Expr::Null) => {}
                 "default" => {
                     if let Some(Some(value)) = argument(args, 0, "value").map(|value| self.default_value(value)) {
                         column_mods.push(format!(".default({value})"));
@@ -412,8 +509,14 @@ impl Blueprint<'_> {
                         None => unsupported_modifier(modifier, diags, line, &mut column_mods),
                     }
                 }
-                "first" | "invisible" | "primary" | "spatialIndex" => {
+                "first" | "invisible" | "spatialIndex" => {
                     column_mods.push(format!(".{}()", snake(modifier.name)));
+                }
+                "primary" => {
+                    column_mods.push(".primary()".to_owned());
+                    if let [column] = def.columns.as_mut_slice() {
+                        column.primary = true;
+                    }
                 }
                 "unique" | "index" | "fullText" => {
                     if argument(args, 0, "indexName").is_some() {
@@ -552,6 +655,12 @@ impl Blueprint<'_> {
         let command = match call.name {
             "primary" | "unique" | "index" | "fullText" | "spatialIndex" => {
                 let columns = columns()?;
+                if call.name == "primary"
+                    && let [single] = columns.as_slice()
+                    && let Some(column) = self.table.column_mut(single)
+                {
+                    column.primary = true;
+                }
                 let mut text = format!("{}({})", snake(call.name), columns_arg(&columns));
                 if let Some(name) = call.arg(1, "name").and_then(Expr::as_str) {
                     text.push_str(&format!(".name({})", string_literal(name)));
@@ -872,6 +981,7 @@ fn column_def(call: ChainCall<'_>, diags: &mut FileDiagnostics<'_>, line: Option
 fn key_column(call: String, name: &str) -> ColumnDef {
     let mut column = Column::new(name, ColumnKind::Integer);
     column.auto_increment = true;
+    column.primary = true;
     ColumnDef::new(call, vec![column])
 }
 
@@ -1053,6 +1163,49 @@ return new class extends Migration {
             output.render("database/migrations/0001_01_01_000001_create_cache_table.rs").unwrap(),
             "//! Converted from `database/migrations/0001_01_01_000001_create_cache_table.php` by lara2rust.\n\nlaravel::cache::tables!();\n"
         );
+    }
+
+    #[test]
+    fn sees_through_helpers_guards_and_try_blocks() {
+        let (output, schema, diags) = run(
+            "2016_06_16_000000_create_support_tables",
+            r"<?php
+return new class extends Migration {
+    public function up(): void
+    {
+        if (Schema::hasTable('legacy')) {
+            return;
+        }
+        $this->createAccountTypes();
+    }
+
+    private function createAccountTypes(): void
+    {
+        if (!Schema::hasTable('account_types') && !Schema::hasTable('old_types')) {
+            try {
+                Schema::create('account_types', static function (Blueprint $table): void {
+                    $table->increments('id');
+                    $table->integer('parent_id', false, true)->default(null)->nullable();
+                    if (!Schema::hasColumn('account_types', 'type')) {
+                        $table->string('type', 50);
+                    }
+                });
+            } catch (QueryException $e) {
+                app('log')->error($e->getMessage());
+            }
+        }
+    }
+};
+",
+        );
+        let rust = output.render("database/migrations/2016_06_16_000000_create_support_tables.rs").unwrap();
+        assert!(!rust.contains("TODO"), "{rust}");
+        assert!(rust.contains(r#"table.increments("id");"#));
+        assert!(rust.contains(r#"table.integer("parent_id").unsigned().nullable();"#), "{rust}");
+        assert!(rust.contains(r#"table.string("type").length(50);"#));
+        assert_eq!(schema.table("account_types").unwrap().columns.len(), 3);
+        let codes: Vec<_> = diags.iter().map(|diag| diag.code).collect();
+        assert!(codes.contains(&"migration-try-dropped") && codes.contains(&"migration-check-dropped"));
     }
 
     #[test]

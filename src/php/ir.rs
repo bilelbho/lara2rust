@@ -162,7 +162,20 @@ pub struct Stmt {
 pub enum StmtKind {
     Expr(Expr),
     Return(Option<Expr>),
-    /// Any statement the IR does not model, such as `if` or `foreach`.
+    /// `if (...) { ... } else { ... }`. An `elseif` is an `If` inside `otherwise`.
+    If {
+        condition: Expr,
+        then: Vec<Stmt>,
+        otherwise: Vec<Stmt>,
+    },
+    /// `try { ... } catch (...) { ... }`, keeping only the `try` body.
+    Try {
+        body: Vec<Stmt>,
+        has_finally: bool,
+    },
+    /// A bare `{ ... }` block.
+    Block(Vec<Stmt>),
+    /// Any statement the IR does not model, such as `foreach`.
     Other,
 }
 
@@ -220,6 +233,10 @@ pub enum Expr {
     Closure(Box<Closure>),
     /// `$a . $b`.
     Concat(Box<Expr>, Box<Expr>),
+    /// `!$value`.
+    Not(Box<Expr>),
+    /// `$a && $b` (or `and`).
+    And(Box<Expr>, Box<Expr>),
     /// `$target = $value` (plain assignment only).
     Assign {
         target: Box<Expr>,

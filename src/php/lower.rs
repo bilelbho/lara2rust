@@ -14,7 +14,7 @@ use mago_syntax::cst::{
     Identifier, Literal, MagicConstant, Method as CstMethod, MethodBody, Modifier, NamespaceBody,
     Property as CstProperty, PropertyItem, Sequence, Statement, UseItems, Variable,
 };
-use mago_syntax::cst::{AssignmentOperator, BinaryOperator, TokenSeparatedSequence};
+use mago_syntax::cst::{AssignmentOperator, BinaryOperator, If, IfBody, TokenSeparatedSequence, UnaryPrefixOperator};
 use mago_syntax::parser::parse_file_content;
 
 use super::ir::{
@@ -45,6 +45,9 @@ pub fn parse(name: &str, source: &str) -> PhpFile {
         .collect();
     file
 }
+
+/// An `elseif` clause: its condition, body, line, and source.
+type ElseIf = (Expr, Vec<Stmt>, usize, String);
 
 /// Maps byte offsets to one-based line numbers.
 struct LineIndex {
@@ -337,9 +340,66 @@ impl Lowerer<'_> {
         let kind = match statement {
             Statement::Expression(expression) => StmtKind::Expr(self.expr(expression.expression)),
             Statement::Return(r#return) => StmtKind::Return(r#return.value.map(|value| self.expr(value))),
+            Statement::Block(block) => StmtKind::Block(self.statements(block.statements.nodes)),
+            Statement::Try(r#try) => StmtKind::Try {
+                body: self.statements(r#try.block.statements.nodes),
+                has_finally: r#try.finally_clause.is_some(),
+            },
+            Statement::If(r#if) => self.if_statement(r#if),
             _ => StmtKind::Other,
         };
         Stmt { kind, line: self.line_of(statement), source: self.block_text(statement) }
+    }
+
+    /// The statements of a branch that is either a block or a single statement.
+    fn branch(&self, statement: &Statement<'_>) -> Vec<Stmt> {
+        match statement {
+            Statement::Block(block) => self.statements(block.statements.nodes),
+            other => vec![self.statement(other)],
+        }
+    }
+
+    fn if_statement(&self, r#if: &If<'_>) -> StmtKind {
+        let condition = self.expr(r#if.condition);
+        // Each `elseif` becomes an `If` nested in the previous branch's `otherwise`.
+        let (then, mut clauses, mut otherwise): (Vec<Stmt>, Vec<ElseIf>, Vec<Stmt>) = match &r#if.body {
+            IfBody::Statement(body) => (
+                self.branch(body.statement),
+                body.else_if_clauses
+                    .nodes
+                    .iter()
+                    .map(|clause| {
+                        (
+                            self.expr(clause.condition),
+                            self.branch(clause.statement),
+                            self.line_of(clause),
+                            self.block_text(clause),
+                        )
+                    })
+                    .collect(),
+                body.else_clause.as_ref().map(|clause| self.branch(clause.statement)).unwrap_or_default(),
+            ),
+            IfBody::ColonDelimited(body) => (
+                self.statements(body.statements.nodes),
+                body.else_if_clauses
+                    .nodes
+                    .iter()
+                    .map(|clause| {
+                        (
+                            self.expr(clause.condition),
+                            self.statements(clause.statements.nodes),
+                            self.line_of(clause),
+                            self.block_text(clause),
+                        )
+                    })
+                    .collect(),
+                body.else_clause.as_ref().map(|clause| self.statements(clause.statements.nodes)).unwrap_or_default(),
+            ),
+        };
+        while let Some((condition, then, line, source)) = clauses.pop() {
+            otherwise = vec![Stmt { kind: StmtKind::If { condition, then, otherwise }, line, source }];
+        }
+        StmtKind::If { condition, then, otherwise }
     }
 
     fn args(&self, list: &ArgumentList<'_>) -> Vec<Arg> {
@@ -505,6 +565,14 @@ impl Lowerer<'_> {
             }
             Expression::Binary(binary) if matches!(binary.operator, BinaryOperator::StringConcat(_)) => {
                 Expr::Concat(Box::new(self.expr(binary.lhs)), Box::new(self.expr(binary.rhs)))
+            }
+            Expression::Binary(binary)
+                if matches!(binary.operator, BinaryOperator::And(_) | BinaryOperator::LowAnd(_)) =>
+            {
+                Expr::And(Box::new(self.expr(binary.lhs)), Box::new(self.expr(binary.rhs)))
+            }
+            Expression::UnaryPrefix(prefix) if matches!(prefix.operator, UnaryPrefixOperator::Not(_)) => {
+                Expr::Not(Box::new(self.expr(prefix.operand)))
             }
             Expression::Assignment(assignment) if matches!(assignment.operator, AssignmentOperator::Assign(_)) => {
                 Expr::Assign { target: Box::new(self.expr(assignment.lhs)), value: Box::new(self.expr(assignment.rhs)) }

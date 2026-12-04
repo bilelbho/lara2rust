@@ -11,13 +11,13 @@
 //!   `route.view(...)` and `route.inertia(...)`. Other closures become stub
 //!   handlers in `src/http/handlers/closures.rs`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use serde::Serialize;
 
-use crate::codegen::naming::{ident, snake};
+use crate::codegen::naming::{file_stem, ident, snake};
 use crate::codegen::{OutputTree, RustWriter, TODO, string_literal};
-use crate::convert::registry::Registry;
+use crate::convert::registry::{CONTROLLER_NAMESPACE, Registry};
 use crate::diagnostics::FileDiagnostics;
 use crate::php::{Arg, ChainCall, ChainRoot, Closure, Expr, Stmt, StmtKind, argument, short_name, single_return};
 use crate::project::SourceFile;
@@ -75,14 +75,52 @@ struct Attributes {
     without_middleware: Vec<String>,
     controller: Option<String>,
     name_prefix: String,
+    /// The legacy `namespace` attribute that `'Controller@method'` actions resolve against.
+    namespace: Option<String>,
 }
 
-/// Where the converter is: the URI prefix and controller of enclosing groups.
+/// Where the converter is: the URI prefix, controller, and namespace of enclosing groups.
 #[derive(Debug, Default, Clone)]
 struct Scope {
     prefix: String,
     controller: Option<String>,
     name_prefix: String,
+    namespace: Option<String>,
+}
+
+impl Scope {
+    /// The scope inside a group, or for a route, with these attributes.
+    fn enter(&self, attributes: &Attributes) -> Self {
+        let namespace = match attributes.namespace.as_deref() {
+            Some(namespace) if namespace.starts_with('\\') => Some(namespace.trim_start_matches('\\').to_owned()),
+            Some(namespace) => Some(match &self.namespace {
+                Some(parent) => format!("{parent}\\{namespace}"),
+                // An absolute namespace such as `Acme\Http\Controllers`, or
+                // one relative to Laravel's default, such as `Admin`.
+                None if namespace.contains('\\') => namespace.to_owned(),
+                None => format!("{CONTROLLER_NAMESPACE}{namespace}"),
+            }),
+            None => self.namespace.clone(),
+        };
+        Self {
+            prefix: format!("{}{}", self.prefix, attributes.prefix.as_deref().unwrap_or_default()),
+            controller: attributes.controller.clone().or_else(|| self.controller.clone()),
+            name_prefix: format!("{}{}", self.name_prefix, attributes.name_prefix),
+            namespace,
+        }
+    }
+
+    /// Resolves a controller named in a string action.
+    fn controller_class(&self, name: &str) -> String {
+        if let Some(absolute) = name.strip_prefix('\\') {
+            return absolute.to_owned();
+        }
+        match &self.namespace {
+            Some(namespace) => format!("{namespace}\\{name}"),
+            None if name.starts_with(CONTROLLER_NAMESPACE) => name.to_owned(),
+            None => format!("{CONTROLLER_NAMESPACE}{name}"),
+        }
+    }
 }
 
 pub fn convert(
@@ -103,6 +141,8 @@ pub fn convert(
         handler_modules: BTreeSet::new(),
         uses_closures: false,
         current_handler: None,
+        variables: HashMap::new(),
+        pending: Pending::default(),
     };
     let mut body = RustWriter::new();
     let scope = Scope { prefix: if module == "api" { "/api".to_owned() } else { String::new() }, ..Scope::default() };
@@ -130,12 +170,16 @@ pub fn convert(
         }
     }
     let lines = body.finish();
-    writer.block("pub fn routes(route: &mut Router) {", "}", |w| {
+    // A file whose statements all became TODO comments does not use `route` yet.
+    let has_code = lines.lines().any(|line| !line.trim().is_empty() && !line.trim_start().starts_with("//"));
+    let signature =
+        if has_code { "pub fn routes(route: &mut Router) {" } else { "pub fn routes(_route: &mut Router) {" };
+    writer.block(signature, "}", |w| {
         for line in lines.lines() {
             w.line(line);
         }
     });
-    output.source(format!("src/routes/{module}.rs"), writer.finish(), Some(&file.relative));
+    output.source(format!("src/routes/{}.rs", file_stem(&module)), writer.finish(), Some(&file.relative));
     output.ensure_line("src/routes/mod.rs", format!("pub mod {module};"));
     if !matches!(module.as_str(), "web" | "api") {
         converter.diags.todo(
@@ -157,6 +201,16 @@ struct RouteConverter<'a, 'd> {
     uses_closures: bool,
     /// The handler of the registration being converted, for `->name()`.
     current_handler: Option<String>,
+    /// Literal values assigned in the route file, such as `$middleware = ['auth'];`.
+    variables: HashMap<String, Expr>,
+    /// The name and middleware of a legacy array action, for its registration.
+    pending: Pending,
+}
+
+#[derive(Debug, Default)]
+struct Pending {
+    name: Option<String>,
+    middleware: Vec<String>,
 }
 
 impl RouteConverter<'_, '_> {
@@ -169,6 +223,16 @@ impl RouteConverter<'_, '_> {
     fn statement(&mut self, stmt: &Stmt, scope: &Scope, w: &mut RustWriter) {
         let line = Some(stmt.line);
         let expr = match &stmt.kind {
+            // `$middleware = ['auth:api', 'scope:read'];`, used by later routes.
+            StmtKind::Expr(Expr::Assign { target, value })
+                if matches!(target.as_ref(), Expr::Var(_))
+                    && matches!(value.as_ref(), Expr::String(_) | Expr::Array(_)) =>
+            {
+                if let Expr::Var(name) = target.as_ref() {
+                    self.variables.insert(name.clone(), value.as_ref().clone());
+                }
+                return;
+            }
             StmtKind::Expr(expr) => expr,
             StmtKind::Other
                 if stmt.source.trim_start().starts_with("require")
@@ -209,7 +273,7 @@ impl RouteConverter<'_, '_> {
         };
         let mut attributes = Attributes::default();
         for call in &calls[..index] {
-            if let Err(message) = Self::attribute(call, &mut attributes) {
+            if let Err(message) = self.attribute(call, &mut attributes) {
                 self.diags.todo("routes-attribute", line, message.clone());
                 w.todo(message);
             }
@@ -229,7 +293,7 @@ impl RouteConverter<'_, '_> {
         w.quote("", &stmt.source);
     }
 
-    fn attribute(call: &ChainCall<'_>, attributes: &mut Attributes) -> Result<(), String> {
+    fn attribute(&self, call: &ChainCall<'_>, attributes: &mut Attributes) -> Result<(), String> {
         match call.name {
             "prefix" => {
                 attributes.prefix = Some(normalize_uri(
@@ -240,8 +304,8 @@ impl RouteConverter<'_, '_> {
                 attributes.domain =
                     Some(call.arg(0, "value").and_then(Expr::as_str).ok_or("the domain is not a literal")?.to_owned());
             }
-            "middleware" => attributes.middleware.extend(middleware_names(call.args)?),
-            "withoutMiddleware" => attributes.without_middleware.extend(middleware_names(call.args)?),
+            "middleware" => attributes.middleware.extend(self.middleware_names(call.args)?),
+            "withoutMiddleware" => attributes.without_middleware.extend(self.middleware_names(call.args)?),
             "controller" => match call.arg(0, "controller") {
                 Some(Expr::ClassName(controller)) => attributes.controller = Some(controller.clone()),
                 _ => return Err("the group's controller is not a `Controller::class` literal".to_owned()),
@@ -249,7 +313,11 @@ impl RouteConverter<'_, '_> {
             "name" | "as" => {
                 attributes.name_prefix.push_str(call.arg(0, "value").and_then(Expr::as_str).unwrap_or_default());
             }
-            "namespace" => {}
+            "namespace" => {
+                attributes.namespace = Some(
+                    call.arg(0, "value").and_then(Expr::as_str).ok_or("the namespace is not a literal")?.to_owned(),
+                );
+            }
             "where" | "whereNumber" | "whereAlpha" | "whereAlphaNumeric" | "whereUuid" | "whereUlid" | "whereIn" => {
                 return Err(format!(
                     "`{}` constraints became types: give the handler's `Params` a type that only parses valid values",
@@ -282,7 +350,7 @@ impl RouteConverter<'_, '_> {
                 let key = item.key.as_ref().and_then(Expr::as_str).unwrap_or_default();
                 let fake_args = [Arg { name: None, value: item.value.clone() }];
                 let fake = ChainCall { name: key, args: &fake_args };
-                if let Err(message) = Self::attribute(&fake, &mut attributes) {
+                if let Err(message) = self.attribute(&fake, &mut attributes) {
                     self.diags.todo("routes-attribute", Some(stmt.line), message.clone());
                     w.todo(message);
                 }
@@ -292,11 +360,7 @@ impl RouteConverter<'_, '_> {
             return self.untranslated(stmt, w, "this route group (its routes are not a closure)");
         };
 
-        let inner = Scope {
-            prefix: format!("{}{}", scope.prefix, attributes.prefix.as_deref().unwrap_or_default()),
-            controller: attributes.controller.clone().or_else(|| scope.controller.clone()),
-            name_prefix: format!("{}{}", scope.name_prefix, attributes.name_prefix),
-        };
+        let inner = scope.enter(&attributes);
         let mut chain = String::from("route");
         if let Some(prefix) = &attributes.prefix {
             chain.push_str(&format!(".prefix({})", string_literal(prefix)));
@@ -330,17 +394,14 @@ impl RouteConverter<'_, '_> {
         w: &mut RustWriter,
     ) {
         let line = Some(stmt.line);
-        let scope = Scope {
-            prefix: format!("{}{}", scope.prefix, attributes.prefix.as_deref().unwrap_or_default()),
-            controller: attributes.controller.clone().or_else(|| scope.controller.clone()),
-            name_prefix: format!("{}{}", scope.name_prefix, attributes.name_prefix),
-        };
+        let scope = scope.enter(attributes);
         if attributes.domain.is_some() {
             self.diags.todo("routes-domain", line, "wrap this route in `route.domain(\"...\").group(...)`");
             w.todo("wrap this route in `route.domain(\"...\").group(...)`.");
         }
         let local_prefix = attributes.prefix.clone().unwrap_or_default();
         self.current_handler = None;
+        self.pending = Pending::default();
 
         let registered = match call.name {
             name if HTTP_METHODS.contains(&name) || name == "any" => {
@@ -436,22 +497,18 @@ impl RouteConverter<'_, '_> {
             return;
         };
         registered.push_str(&self.middleware_chain(&attributes.middleware, &attributes.without_middleware, line, w));
+        let pending = std::mem::take(&mut self.pending);
+        registered.push_str(&self.middleware_chain(&pending.middleware, &[], line, w));
+        if let Some(name) = pending.name {
+            self.record_name(&name, &registered, &scope);
+        }
         for modifier in modifiers {
             match modifier.name {
                 "name" => {
-                    let name = format!(
-                        "{}{}",
-                        scope.name_prefix,
-                        modifier.arg(0, "name").and_then(Expr::as_str).unwrap_or_default()
-                    );
-                    // View, Inertia, and redirect routes have no handler to link to.
-                    let handler = self.current_handler.clone().unwrap_or_else(|| {
-                        let uri = registered.split('"').nth(1).unwrap_or_default();
-                        format!("{}{uri} (link by URI)", scope.prefix.trim_end_matches('/'))
-                    });
-                    self.table.names.push(RouteName { name, handler, file: self.origin.clone() });
+                    let name = modifier.arg(0, "name").and_then(Expr::as_str).unwrap_or_default();
+                    self.record_name(name, &registered, &scope);
                 }
-                "middleware" => match middleware_names(modifier.args) {
+                "middleware" => match self.middleware_names(modifier.args) {
                     Ok(names) => {
                         let chain = self.middleware_chain(&names, &[], line, w);
                         registered.push_str(&chain);
@@ -461,7 +518,7 @@ impl RouteConverter<'_, '_> {
                         w.todo(message);
                     }
                 },
-                "withoutMiddleware" => match middleware_names(modifier.args) {
+                "withoutMiddleware" => match self.middleware_names(modifier.args) {
                     Ok(names) => {
                         let chain = self.middleware_chain(&[], &names, line, w);
                         registered.push_str(&chain);
@@ -501,7 +558,7 @@ impl RouteConverter<'_, '_> {
     ) -> Option<String> {
         let uri = call.arg(uri_index, "uri").and_then(Expr::as_str)?;
         let uri = join_uri(local_prefix, uri);
-        let action = call.arg(uri_index + 1, "action")?;
+        let action = self.legacy_action(call.arg(uri_index + 1, "action")?, stmt);
         let full_uri = format!(
             "{}{}",
             scope.prefix.trim_end_matches('/'),
@@ -532,6 +589,46 @@ impl RouteConverter<'_, '_> {
         })
     }
 
+    /// Records a PHP route name and the handler that replaces it in links.
+    fn record_name(&mut self, name: &str, registered: &str, scope: &Scope) {
+        // View, Inertia, and redirect routes have no handler to link to.
+        let handler = self.current_handler.clone().unwrap_or_else(|| {
+            let uri = registered.split('"').nth(1).unwrap_or_default();
+            format!("{}{uri} (link by URI)", scope.prefix.trim_end_matches('/'))
+        });
+        self.table.names.push(RouteName {
+            name: format!("{}{name}", scope.name_prefix),
+            handler,
+            file: self.origin.clone(),
+        });
+    }
+
+    /// Unpacks a legacy array action, `['uses' => 'PostController@index',
+    /// 'as' => 'posts', 'middleware' => 'auth']`, into the action itself. Its
+    /// name and middleware are applied when the registration is written.
+    fn legacy_action<'e>(&mut self, action: &'e Expr, stmt: &Stmt) -> &'e Expr {
+        let Expr::Array(items) = action else { return action };
+        let keyed = |key: &str| items.iter().find(|item| item.key.as_ref().and_then(Expr::as_str) == Some(key));
+        let Some(uses) = keyed("uses").map(|item| &item.value).or_else(|| {
+            items
+                .iter()
+                .find(|item| item.key.is_none() && matches!(item.value, Expr::Closure(_)))
+                .map(|item| &item.value)
+        }) else {
+            return action;
+        };
+        if let Some(name) = keyed("as").and_then(|item| item.value.as_str()) {
+            self.pending.name = Some(name.to_owned());
+        }
+        if let Some(middleware) = keyed("middleware") {
+            match self.middleware_names(std::slice::from_ref(&Arg { name: None, value: middleware.value.clone() })) {
+                Ok(names) => self.pending.middleware = names,
+                Err(message) => self.diags.todo("routes-middleware", Some(stmt.line), message),
+            }
+        }
+        uses
+    }
+
     /// The Rust path of a route action, registering what the handler
     /// converter needs to generate it.
     fn handler(
@@ -548,9 +645,12 @@ impl RouteConverter<'_, '_> {
                 _ => return None,
             },
             Expr::ClassName(controller) => (controller.clone(), "__invoke".to_owned()),
-            Expr::String(text) => match text.split_once('@') {
-                Some((controller, method)) => (format!("App\\Http\\Controllers\\{controller}"), method.to_owned()),
-                None => (scope.controller.clone()?, text.clone()),
+            Expr::String(text) => match (text.split_once('@'), &scope.controller) {
+                (Some((controller, method)), _) => (scope.controller_class(controller), method.to_owned()),
+                // A method of the group's `Route::controller(...)`.
+                (None, Some(controller)) => (controller.clone(), text.clone()),
+                // An invokable controller named as a string.
+                (None, None) => (scope.controller_class(text), "__invoke".to_owned()),
             },
             Expr::Closure(closure) => {
                 self.uses_closures = true;
@@ -633,15 +733,20 @@ impl RouteConverter<'_, '_> {
         };
         let path = self.registry.controller_module(controller);
         let resource_segments: Vec<String> = name.split('.').map(|segment| ident(&snake(segment))).collect();
-        if !path.ends_with(&resource_segments) {
+        // The controller's module is named after another resource it serves, such
+        // as `users` for `Route::resource('user', ...)`. `resource!` takes the
+        // URI from the module's name, so import the module under this one's.
+        let aliased = !path.ends_with(&resource_segments);
+        if aliased && resource_segments.len() > 1 {
             let message = format!(
-                "the resource `{name}` uses the controller module `{}`, which is also used by another resource",
+                "register the nested resource `{name}` by hand: its controller's module is `{}`",
                 path.join("::")
             );
             self.diags.todo("routes-resource-module", line, message.clone());
             w.todo(message);
+            return;
         }
-        let namespace_depth = path.len() - resource_segments.len();
+        let namespace_depth = if aliased { path.len() } else { path.len() - resource_segments.len() };
         let macro_path = resource_segments.join("::");
 
         let single = matches!(call.name, "singleton" | "apiSingleton");
@@ -662,7 +767,7 @@ impl RouteConverter<'_, '_> {
                 "except" => except
                     .extend(modifier.args.iter().flat_map(|arg| arg.value.as_string_or_list().unwrap_or_default())),
                 "shallow" => chain.push_str(".shallow()"),
-                "middleware" => match middleware_names(modifier.args) {
+                "middleware" => match self.middleware_names(modifier.args) {
                     Ok(names) => chain.push_str(&self.middleware_chain(&names, &[], line, w)),
                     Err(message) => {
                         self.diags.todo("routes-middleware", line, message.clone());
@@ -747,10 +852,14 @@ impl RouteConverter<'_, '_> {
         } else {
             // `resource!(admin::users)` would nest `users` under an `admin`
             // resource, so import the module under its own name instead.
-            let parent = path[..namespace_depth].join("::");
             let first = &resource_segments[0];
+            let import = if aliased {
+                format!("use crate::http::handlers::{} as {first};", path.join("::"))
+            } else {
+                format!("use crate::http::handlers::{}::{first};", path[..namespace_depth].join("::"))
+            };
             w.block("{", "}", |w| {
-                w.line(format!("use crate::http::handlers::{parent}::{first};"));
+                w.line(&import);
                 w.line(format!("{invocation}{chain};"));
             });
         }
@@ -766,7 +875,8 @@ impl RouteConverter<'_, '_> {
         let mut chain = String::new();
         for name in names {
             match self.middleware(name, line) {
-                Ok(expr) => chain.push_str(&format!(".middleware({expr})")),
+                Ok(Some(expr)) => chain.push_str(&format!(".middleware({expr})")),
+                Ok(None) => {}
                 Err(message) => {
                     self.diags.todo("routes-middleware", line, message.clone());
                     w.todo(message);
@@ -775,7 +885,9 @@ impl RouteConverter<'_, '_> {
         }
         for name in without {
             match self.middleware(name, line) {
-                Ok(expr) if !expr.contains('(') => chain.push_str(&format!(".without_middleware::<{expr}>()")),
+                Ok(Some(expr)) if !expr.contains('(') => {
+                    chain.push_str(&format!(".without_middleware::<{expr}>()"));
+                }
                 _ => {
                     let message = format!("exclude the `{name}` middleware by hand with `.without_middleware::<T>()`");
                     self.diags.todo("routes-middleware", line, message.clone());
@@ -786,10 +898,55 @@ impl RouteConverter<'_, '_> {
         chain
     }
 
-    /// Translates a middleware alias such as `auth` or `throttle:60,1`.
-    fn middleware(&mut self, name: &str, line: Option<usize>) -> Result<String, String> {
+    /// The middleware in `->middleware('auth')`, `->middleware(['auth', Foo::class])`,
+    /// or `->middleware($middleware)`, as aliases. Classes become `class:Name`.
+    fn middleware_names(&self, args: &[Arg]) -> Result<Vec<String>, String> {
+        let mut names = Vec::new();
+        for arg in args {
+            self.collect_middleware(&arg.value, &mut names)?;
+        }
+        Ok(names)
+    }
+
+    fn collect_middleware(&self, value: &Expr, names: &mut Vec<String>) -> Result<(), String> {
+        match value {
+            Expr::String(name) => names.push(name.clone()),
+            Expr::ClassName(class) => names.push(format!("class:{}", short_name(class))),
+            Expr::Array(items) => {
+                for item in items {
+                    self.collect_middleware(&item.value, names)?;
+                }
+            }
+            Expr::Var(name) => {
+                let value =
+                    self.variables.get(name).ok_or_else(|| format!("`${name}` is not a literal middleware list"))?;
+                self.collect_middleware(value, names)?;
+            }
+            _ => return Err("the middleware list is not literal".to_owned()),
+        }
+        Ok(())
+    }
+
+    /// Translates a middleware alias such as `auth` or `throttle:60,1`. Returns
+    /// `None` for middleware Laravel for Rust already applies.
+    fn middleware(&mut self, name: &str, line: Option<usize>) -> Result<Option<String>, String> {
         let (alias, params) = name.split_once(':').map_or((name, ""), |(alias, params)| (alias, params));
+        let alias = match alias {
+            "class" => match params {
+                "Authenticate" => "auth",
+                "EnsureEmailIsVerified" => "verified",
+                "RedirectIfAuthenticated" => "guest",
+                class => {
+                    return Err(format!(
+                        "the `{class}` middleware class has no direct translation; port it as a `#[middleware]` function"
+                    ));
+                }
+            },
+            other => other,
+        };
         let (expr, import) = match alias {
+            // Route files registered with `web` or `api` already run those groups.
+            "web" | "api" => return Ok(None),
             "auth" => {
                 if !params.is_empty() && params != "web" {
                     self.diags.info(
@@ -804,9 +961,18 @@ impl RouteConverter<'_, '_> {
             "guest" => ("RedirectIfAuthenticated".to_owned(), "laravel::auth::RedirectIfAuthenticated"),
             "throttle" => {
                 let parts: Vec<&str> = params.split(',').collect();
+                if parts.len() == 3 {
+                    self.diags.info(
+                        "routes-throttle-prefix",
+                        line,
+                        format!("the `{}` key prefix of `{name}` was dropped", parts[2]),
+                    );
+                }
                 let expr = match parts.as_slice() {
-                    [max] | [max, "1"] if max.parse::<u32>().is_ok() => format!("Throttle::per_minute({max})"),
-                    [max, "60"] if max.parse::<u32>().is_ok() => format!("Throttle::per_hour({max})"),
+                    [max] | [max, "1"] | [max, "1", _] if max.parse::<u32>().is_ok() => {
+                        format!("Throttle::per_minute({max})")
+                    }
+                    [max, "60"] | [max, "60", _] if max.parse::<u32>().is_ok() => format!("Throttle::per_hour({max})"),
                     _ => {
                         return Err(format!(
                             "the `{name}` rate limit has no direct translation; see the rate limiting guide"
@@ -822,7 +988,7 @@ impl RouteConverter<'_, '_> {
             }
         };
         self.imports.insert(import.to_owned());
-        Ok(expr)
+        Ok(Some(expr))
     }
 }
 
@@ -845,23 +1011,6 @@ fn is_registration(name: &str) -> bool {
                 | "singleton"
                 | "apiSingleton"
         )
-}
-
-/// The middleware aliases in `->middleware('auth')` or `->middleware(['auth', 'verified'])`.
-fn middleware_names(args: &[Arg]) -> Result<Vec<String>, String> {
-    let mut names = Vec::new();
-    for arg in args {
-        match &arg.value {
-            Expr::ClassName(class) => {
-                return Err(format!(
-                    "the `{}` middleware class needs porting as a `#[middleware]` function",
-                    short_name(class)
-                ));
-            }
-            other => names.extend(other.as_string_or_list().ok_or("the middleware list is not literal")?),
-        }
-    }
-    Ok(names)
 }
 
 /// The Rust handler name for a controller method.
@@ -1020,6 +1169,41 @@ Route::prefix('v1')->middleware('throttle:60,1')->group(function () {
         assert!(rust.contains("        {\n            use crate::http::handlers::api::posts;\n            resource!(posts).except([Action::Create, Action::Edit]);\n        }"), "{rust}");
         assert!(rust.contains(r#"route.on(&[Method::GET, Method::POST], "/search", api::posts::search);"#), "{rust}");
         assert!(table.entries.iter().any(|entry| entry.uri == "/api/v1/posts/{post}" && entry.action == "update"));
+    }
+
+    #[test]
+    fn converts_legacy_array_actions_namespaces_and_variables() {
+        let (rust, table, diags) = run(
+            "web",
+            r"<?php
+$middleware = ['auth', Illuminate\Auth\Middleware\EnsureEmailIsVerified::class];
+
+Route::group(['namespace' => 'Acme\Http\Controllers', 'prefix' => 'accounts', 'as' => 'accounts.', 'middleware' => 'web'], function () {
+    Route::get('/', ['uses' => 'AccountController@index', 'as' => 'index', 'middleware' => $middleware]);
+    Route::post('store', 'AccountController@store');
+});
+
+Route::group(['namespace' => 'Admin'], function () {
+    Route::get('admin', 'DashboardController');
+});
+",
+        );
+        assert!(diags.iter().all(|diag| diag.code != "routes-statement"), "{rust}");
+        assert!(rust.contains("route.prefix(\"/accounts\").group(|route| {"), "{rust}");
+        assert!(
+            rust.contains(
+                "route.get(\"/\", account::index).middleware(Authenticate).middleware(RequireVerifiedEmail);"
+            ),
+            "{rust}"
+        );
+        assert!(rust.contains("route.post(\"/store\", account::store);"));
+        assert!(rust.contains("route.get(\"/admin\", admin::dashboard::handle);"), "{rust}");
+        assert!(table.entries.iter().any(|entry| entry.controller == "Acme\\Http\\Controllers\\AccountController"));
+        assert!(
+            table.entries.iter().any(|entry| entry.controller == "App\\Http\\Controllers\\Admin\\DashboardController")
+        );
+        assert_eq!(table.names[0].name, "accounts.index");
+        assert_eq!(table.names[0].handler, "account::index");
     }
 
     #[test]

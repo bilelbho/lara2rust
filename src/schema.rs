@@ -30,14 +30,18 @@ impl Schema {
 
     /// Starts a new table, replacing any table with the same name.
     pub fn create(&mut self, name: &str) -> &mut Table {
-        self.tables.insert(name.to_owned(), Table { name: name.to_owned(), columns: Vec::new() });
+        self.tables.insert(name.to_owned(), Table { name: name.to_owned(), columns: Vec::new(), created: true });
         self.tables.get_mut(name).expect("table was just inserted")
     }
 
     /// Returns the table, creating an empty one if the migrations alter a
     /// table they never created (such as one from a package).
     pub fn alter(&mut self, name: &str) -> &mut Table {
-        self.tables.entry(name.to_owned()).or_insert_with(|| Table { name: name.to_owned(), columns: Vec::new() })
+        self.tables.entry(name.to_owned()).or_insert_with(|| Table {
+            name: name.to_owned(),
+            columns: Vec::new(),
+            created: false,
+        })
     }
 
     pub fn drop(&mut self, name: &str) {
@@ -69,9 +73,18 @@ impl Schema {
 pub struct Table {
     pub name: String,
     pub columns: Vec<Column>,
+    /// Whether a migration creates the table. A table that is only altered was
+    /// created elsewhere, such as in a squashed schema dump, so its columns are
+    /// incomplete.
+    pub created: bool,
 }
 
 impl Table {
+    /// The primary key column: the one marked primary, or else `id`.
+    pub fn key(&self) -> Option<&Column> {
+        self.columns.iter().find(|column| column.primary).or_else(|| self.column("id"))
+    }
+
     pub fn column(&self, name: &str) -> Option<&Column> {
         self.columns.iter().find(|column| column.name == name)
     }
@@ -110,11 +123,13 @@ pub struct Column {
     pub has_default: bool,
     /// Whether the database assigns the column, such as an auto-incrementing key.
     pub auto_increment: bool,
+    /// Whether the column is the primary key on its own.
+    pub primary: bool,
 }
 
 impl Column {
     pub fn new(name: impl Into<String>, kind: ColumnKind) -> Self {
-        Self { name: name.into(), kind, nullable: false, has_default: false, auto_increment: false }
+        Self { name: name.into(), kind, nullable: false, has_default: false, auto_increment: false, primary: false }
     }
 
     #[must_use]

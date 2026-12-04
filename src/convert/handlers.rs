@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::codegen::naming::{pascal, singular, snake};
+use crate::codegen::naming::{file_stem, ident, pascal, singular, snake};
 use crate::codegen::{OutputTree, RustWriter, string_literal};
 use crate::convert::registry::Registry;
 use crate::convert::routes::{CLOSURES_MODULE, ClosureHandler, RouteEntry, RouteTable, handler_function};
@@ -62,7 +62,7 @@ pub fn convert(
                 );
                 module.notes.push(("Constructor".to_owned(), constructor.source.clone()));
             }
-            for method in &class.methods {
+            for method in controller_methods(project, class) {
                 if method.visibility != Visibility::Public
                     || method.is_static
                     || method.name.starts_with("__") && method.name != "__invoke"
@@ -93,7 +93,7 @@ pub fn convert(
             actions.push(entry.action.clone());
         }
 
-        let rust_path = format!("src/http/handlers/{}.rs", path.join("/"));
+        let rust_path = format!("src/http/handlers/{}.rs", file_path(path));
         output.source(
             rust_path,
             module.finish(&format!("Handlers converted from `{origin}` by lara2rust.")),
@@ -117,12 +117,17 @@ pub fn convert(
     }
 }
 
+/// The file path of a handler module, relative to `src/http/handlers/`.
+fn file_path(path: &[String]) -> String {
+    path.iter().map(|segment| file_stem(segment)).collect::<Vec<_>>().join("/")
+}
+
 /// Declares each module of a handler path in its parent.
 fn register_module_path(output: &mut OutputTree, path: &[String]) {
     output.ensure_line("src/http/mod.rs", "pub mod handlers;");
     output.ensure_line("src/http/handlers/mod.rs", format!("pub mod {};", path[0]));
     for depth in 1..path.len() {
-        let parent = format!("src/http/handlers/{}.rs", path[..depth].join("/"));
+        let parent = format!("src/http/handlers/{}.rs", file_path(&path[..depth]));
         output.ensure_line(parent, format!("pub mod {};", path[depth]));
     }
 }
@@ -174,8 +179,7 @@ impl<'a> HandlerModule<'a> {
         } else {
             self.writer.quote("PHP:", &method.body_source);
         }
-        self.writer
-            .line(format!("todo!({})", string_literal(&format!("port {}@{}", self.controller_class(), method.name))));
+        self.writer.line(todo_call(&format!("port {}@{}", self.controller_class(), method.name)));
         self.writer.dedent();
         self.writer.line("}");
         diags.todo(
@@ -191,7 +195,7 @@ impl<'a> HandlerModule<'a> {
         self.doc_routes(routes, &format!("{}@{action}", self.controller_class()));
         self.writer.block(format!("pub async fn {function}() -> laravel::Result<Response> {{"), "}", |w| {
             w.line(format!("// The route calls `{action}`, which the PHP controller does not define."));
-            w.line(format!("todo!({})", string_literal(&format!("write the `{action}` handler"))));
+            w.line(todo_call(&format!("write the `{action}` handler")));
         });
     }
 
@@ -209,7 +213,7 @@ impl<'a> HandlerModule<'a> {
         self.signature(&closure.function, &arguments);
         self.writer.indent();
         self.writer.quote("PHP:", &closure.closure.source);
-        self.writer.line(format!("todo!({})", string_literal(&format!("port the closure for {}", closure.uri))));
+        self.writer.line(todo_call(&format!("port the closure for {}", closure.uri)));
         self.writer.dedent();
         self.writer.line("}");
     }
@@ -258,7 +262,10 @@ impl<'a> HandlerModule<'a> {
             let hint = param.ty.as_ref().and_then(|hint| hint.single()).unwrap_or("");
             if let Some(model) = self.registry.model(hint) {
                 self.imports.insert(format!("crate::models::{}", model.name));
-                arguments.push(Argument { text: format!("{}: {}", snake(&param.name), model.name), reads_body: false });
+                arguments.push(Argument {
+                    text: format!("{}: {}", ident(&snake(&param.name)), model.name),
+                    reads_body: false,
+                });
                 has_models = true;
             } else if let Some(request) = self.registry.request(hint) {
                 self.imports.insert(format!("crate::http::requests::{}", request.name));
@@ -271,7 +278,7 @@ impl<'a> HandlerModule<'a> {
                 } else {
                     scalar.to_owned()
                 };
-                scalars.push((snake(&param.name), ty));
+                scalars.push((ident(&snake(&param.name)), ty));
             } else {
                 diags.todo(
                     "handler-dependency",
@@ -353,7 +360,11 @@ impl<'a> HandlerModule<'a> {
         if self.binds_variables {
             file.inner_attribute("#![allow(unused_variables)]");
         }
-        file.import("laravel::prelude::*");
+        let body = self.writer.finish();
+        // A controller with no routed actions only keeps notes, which need no imports.
+        if !body.trim().is_empty() || !self.inputs.is_empty() {
+            file.import("laravel::prelude::*");
+        }
         for import in self.imports.iter().chain(self.builder.imports.iter()) {
             file.import(import.clone());
         }
@@ -369,12 +380,38 @@ impl<'a> HandlerModule<'a> {
             file.quote("", source);
             file.blank();
         }
-        let body = self.writer.finish();
         for line in body.lines() {
             file.line(line);
         }
         file.finish()
     }
+}
+
+/// A controller's methods, including those it inherits from the project's
+/// other controllers. A method the class overrides is listed once.
+fn controller_methods<'a>(project: &'a Project, class: &'a crate::php::Class) -> Vec<&'a Method> {
+    let mut methods: Vec<&Method> = class.methods.iter().collect();
+    let mut parent = class.extends.as_deref();
+    for _ in 0..8 {
+        let Some(parent_class) = parent.and_then(|fqcn| {
+            project.class_file(fqcn)?.php.classes.iter().find(|class| class.fqcn.as_deref() == Some(fqcn))
+        }) else {
+            break;
+        };
+        for method in &parent_class.methods {
+            if !methods.iter().any(|existing| existing.name.eq_ignore_ascii_case(&method.name)) {
+                methods.push(method);
+            }
+        }
+        parent = parent_class.extends.as_deref();
+    }
+    methods
+}
+
+/// `todo!("message")`, with the braces of URIs such as `/posts/{post}`
+/// escaped, because `todo!` reads its message as a format string.
+fn todo_call(message: &str) -> String {
+    format!("todo!({})", string_literal(&message.replace('{', "{{").replace('}', "}}")))
 }
 
 /// The Rust type for a scalar route parameter's PHP type hint.
@@ -392,11 +429,12 @@ fn scalar_type(hint: &str) -> Option<&'static str> {
 /// or `$this->validate($request, [...])` in a body.
 fn inline_validation(body: &[Stmt]) -> Option<&[crate::php::ArrayItem]> {
     body.iter().find_map(|stmt| {
-        let expr = match &stmt.kind {
-            StmtKind::Expr(Expr::Raw(_)) | StmtKind::Other | StmtKind::Return(None) => return None,
-            StmtKind::Expr(expr) | StmtKind::Return(Some(expr)) => expr,
-        };
-        validation_call(expr)
+        match &stmt.kind {
+            StmtKind::Expr(expr) | StmtKind::Return(Some(expr)) => validation_call(expr),
+            StmtKind::Try { body, .. } | StmtKind::Block(body) => inline_validation(body),
+            // Validation inside a branch only runs sometimes; leave it to the port.
+            StmtKind::If { .. } | StmtKind::Other | StmtKind::Return(None) => None,
+        }
     })
 }
 
